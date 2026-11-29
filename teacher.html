@@ -63,6 +63,19 @@
           <div class="column is-2"><label class="label" for="edLevel">단계 (1~12)</label><input class="input" id="edLevel" type="number" min="1" max="12"></div>
           <div class="column is-12"><label class="label" for="edMemo">메모</label><textarea class="textarea" id="edMemo" rows="2" maxlength="500"></textarea></div>
         </div>
+        <section class="ai-panel" aria-labelledby="aiHeading">
+          <h3 id="aiHeading">책 사진으로 AI 초안 만들기</h3>
+          <p class="teacher-help">책을 첫 쪽부터 순서대로 찍어 올리고 ‘AI 초안 만들기’를 누르면 10문제 초안이 아래에 채워져요. 초안은 자동으로 저장되지 않으니 문제와 정답을 꼭 확인하고 고친 뒤 저장해 주세요. 사진은 학교 드라이브의 ‘다독다독 퀴즈 자료’ 폴더에 책별로 모여서, 다른 선생님이 이어서 올려도 돼요.</p>
+          <p class="photo-count"><span id="photoCount">올린 사진을 확인하고 있어요.</span></p>
+          <div class="ai-actions">
+            <input id="photoInput" class="photo-input" type="file" accept="image/*" multiple>
+            <label class="button is-small is-info is-light photo-pick" for="photoInput">사진 올리기</label>
+            <button type="button" class="button is-small is-link" id="draftBtn">AI 초안 만들기</button>
+            <button type="button" class="button is-small is-white" id="clearPhotosBtn">이 책 사진 모두 지우기</button>
+          </div>
+          <progress id="photoProgress" class="progress is-small is-info" max="1" value="0" hidden>0%</progress>
+          <p id="aiStatus" class="teacher-status" role="status" aria-live="polite"></p>
+        </section>
         <p class="teacher-help mb-3">정답 보기 왼쪽의 동그라미를 눌러 정답을 고르세요. 보기는 2~4개를 쓸 수 있어요. 책 한 권에 10문제를 권장해요.</p>
         <ol id="questionList" class="question-editor"></ol>
         <button type="button" class="button is-small is-light" id="addQuestionBtn">＋ 문제 추가</button>

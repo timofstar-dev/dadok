@@ -93,3 +93,53 @@ test('a request can start a new quiz with the title filled in, or be closed',asy
   assert.match(p.$('globalStatus').textContent,/완료로 바꿨어요/);
   assert.match(p.$('requestList').textContent,/열려 있는 출제 요청이 없어요/);
 });
+
+test('teachers upload book photos and get an AI draft to check before saving',async t=>{
+  let photos=2;const uploads=[];
+  const p=await page(t,body=>{
+    if(body.action==='teacherListPhotos') return {success:true,count:photos};
+    if(body.action==='teacherUploadPhoto'){uploads.push(body);photos++;return {success:true,count:photos};}
+    if(body.action==='teacherDraftQuiz') return {success:true,model:'gemini-3.8-flash',photos:3,totalPhotos:3,notes:'사진 2가 흐려요.',pages:['사진 1','사진 3'],
+      questions:[{text:'된장찌개에 넣은 것은?',choices:['두부','사과','우유','빵'],answer:1},{text:'누가 끓였나요?',choices:['할머니','아빠','친구','선생님'],answer:2}]};
+    if(body.action==='teacherSaveQuiz') return {success:true,id:'Q009'};
+    return {success:true,books:[],requests:[{title:'된장찌개(천미진)',count:1,latest:'',status:'요청'}]};
+  });
+  await p.login('teacher-pass');
+  p.$('requestList').querySelector('button').onclick();
+  await p.flush();
+  assert.equal(p.calls.find(c=>c.action==='teacherListPhotos').title,'된장찌개');
+  assert.match(p.$('photoCount').textContent,/사진 2장/);
+
+  const file=new p.w.File(['jpeg-bytes'],'page3.jpg',{type:'image/jpeg',lastModified:3});
+  Object.defineProperty(p.$('photoInput'),'files',{value:[file],configurable:true});
+  await p.$('photoInput').onchange();
+  assert.equal(uploads.length,1);
+  assert.equal(uploads[0].title,'된장찌개');
+  assert.equal(uploads[0].mimeType,'image/jpeg');
+  assert.equal(uploads[0].index,2,'numbered after the photos already there');
+  assert.match(uploads[0].data,/^data:image\/jpeg;base64,/);
+  assert.match(p.$('photoCount').textContent,/사진 3장/);
+
+  await p.click('draftBtn');
+  const asked=p.calls.find(c=>c.action==='teacherDraftQuiz');
+  assert.deepEqual(asked.book,{title:'된장찌개',author:'천미진',level:''});
+  const items=p.w.document.querySelectorAll('.question-item');
+  assert.equal(items.length,2);
+  assert.equal(items[0].querySelector('.question-text').value,'된장찌개에 넣은 것은?');
+  assert.equal(items[1].querySelector('input[value="2"]').checked,true);
+  assert.match(items[0].textContent,/근거: 사진 1/);
+  assert.match(p.$('edMemo').value,/AI 초안 \(사진 3장\) · 확인할 점: 사진 2가 흐려요\./);
+  assert.match(p.$('aiStatus').textContent,/2문제 초안.*확인하고 고친 뒤/);
+  assert.equal(p.calls.some(c=>c.action==='teacherSaveQuiz'),false,'the draft is not saved by itself');
+});
+
+test('AI problems are explained in plain words',async t=>{
+  const p=await page(t,body=>body.action==='teacherListPhotos'?{success:true,count:1}:body.action==='teacherDraftQuiz'?{success:false,error:'AI_RATE_LIMIT'}:{success:true,books:[],requests:[]});
+  await p.login('teacher-pass');
+  await p.click('newQuizBtn');
+  await p.click('draftBtn');
+  assert.match(p.$('aiStatus').textContent,/책 제목을 먼저/);
+  p.$('edTitle').value='된장찌개';p.$('edTitle').dispatchEvent(new p.w.Event('change'));await p.flush();
+  await p.click('draftBtn');
+  assert.match(p.$('aiStatus').textContent,/무료 AI 사용량/);
+});
