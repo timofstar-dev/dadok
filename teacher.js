@@ -23,6 +23,7 @@ const MESSAGES = {
   AI_NOT_CONFIGURED: 'AI 키가 아직 설정되지 않았어요. Apps Script 편집기의 프로젝트 설정 > 스크립트 속성에 GEMINI_API_KEY를 추가해 주세요.',
   AI_BAD_KEY: 'AI 키가 맞지 않거나 만료됐어요. Google AI Studio에서 키를 확인해 주세요.',
   AI_RATE_LIMIT: '오늘 쓸 수 있는 무료 AI 사용량을 다 썼거나 요청이 너무 많아요. 잠시 뒤나 내일 다시 시도해 주세요.',
+  AI_BUSY: 'AI 서버가 지금 바빠요. 1~2분 뒤 다시 눌러 주세요.',
   AI_FAILED: 'AI가 초안을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.',
   AI_BAD_OUTPUT: 'AI가 쓸 수 있는 문제를 만들지 못했어요. 사진이 잘 보이는지 확인하고 다시 시도해 주세요.',
 };
@@ -31,6 +32,7 @@ let password = '', overview = {books: [], requests: []}, editing = null, dirty =
 
 function errorMessage(res) {
   if (res?.error === 'INVALID_QUESTION') return `${res.number}번 문제를 확인해 주세요. 문제, 보기 2개 이상, 정답이 모두 있어야 하고 정답 보기는 비어 있으면 안 돼요.`;
+  if (res?.error === 'AI_FAILED' && res.detail) return `${MESSAGES.AI_FAILED} (오류: ${res.status} ${res.detail})`;
   return MESSAGES[res?.error] || '서버 응답을 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요.';
 }
 async function call(action, payload = {}, timeout = 30000) {
@@ -267,9 +269,9 @@ $('draftBtn').onclick = async () => {
   const hasQuestions = collectQuestions().some(q => q.text || q.choices.some(Boolean));
   if (hasQuestions && !confirm('지금 적힌 문제를 AI 초안으로 바꿀까요? 저장하기 전까지는 시트에 반영되지 않아요.')) return;
   setBusy(true);
-  $('aiStatus').textContent = `AI가 사진 ${photoCount}장을 읽고 문제를 만들고 있어요. 1~2분 걸릴 수 있어요.`;
+  $('aiStatus').textContent = `AI가 사진 ${photoCount}장을 읽고 문제를 만들고 있어요. 2~3분 걸릴 수 있으니 이 화면을 닫지 말고 기다려 주세요.`;
   try {
-    const res = await call('teacherDraftQuiz', {book: {title, author: $('edAuthor').value.trim(), level: $('edLevel').value.trim()}}, 300000);
+    const res = await call('teacherDraftQuiz', {book: {title, author: $('edAuthor').value.trim(), level: $('edLevel').value.trim()}}, 360000);
     if (!res?.success) { $('aiStatus').textContent = errorMessage(res); return; }
     renderQuestions(res.questions.map((q, i) => ({...q, source: res.pages?.[i] || ''})));
     const note = `AI 초안 (사진 ${res.photos}장${res.totalPhotos > res.photos ? ` / 전체 ${res.totalPhotos}장` : ''})${res.notes ? ` · 확인할 점: ${res.notes}` : ''}`;
