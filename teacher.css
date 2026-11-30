@@ -44,13 +44,13 @@ body{background:var(--paper);color:var(--ink);font-family:var(--font-body);min-h
 .remove-question{color:#9a4a28;margin-top:4px}
 .editor-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
 .editor-spacer{flex:1}
-.ai-panel{background:#f4f8ff;border:1px solid #d6e3f5;border-radius:12px;padding:14px 16px;margin:4px 0 18px}
-.ai-panel h3{font-size:16px;font-weight:800;color:#24485a}
+.ai-panel{background:var(--surface-tint);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:4px 0 18px}
+.ai-panel h3{font-family:var(--font-display);font-size:18px;font-weight:400;color:var(--ink)}
 .ai-panel .teacher-help{margin-bottom:8px}
-.photo-count{font-size:14px;font-weight:700;color:#24485a;margin-bottom:8px}
+.photo-count{font-size:14px;font-weight:700;color:var(--ink);margin-bottom:8px}
 .ai-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .photo-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
-.photo-input:focus-visible+.photo-pick{outline:3px solid #d49e40;outline-offset:2px}
+.photo-input:focus-visible+.photo-pick{outline:3px solid var(--focus);outline-offset:2px}
 .ai-panel .progress{margin:10px 0 0}
-.question-source{font-size:12px;color:#5b7380;margin:2px 0 6px}
+.question-source{font-size:12px;color:var(--ink-faint);margin:2px 0 6px}
 @media(max-width:600px){.teacher-card{padding:16px}.editor-actions .button{flex:1 1 45%}.editor-spacer{display:none}.request-actions{white-space:normal}}
