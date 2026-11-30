@@ -16,21 +16,33 @@ const MESSAGES = {
   NO_VALID_QUESTIONS: '올바른 문제가 없어서 승인할 수 없어요.',
   QUIZ_NOT_FOUND: '퀴즈를 찾지 못했어요. 목록을 새로 불러왔으니 다시 열어 주세요.',
   REQUEST_NOT_FOUND: '이미 처리된 요청이에요.',
+  PHOTO_TYPE: '사진(JPG·PNG) 파일만 올릴 수 있어요.',
+  PHOTO_TOO_BIG: '사진 한 장이 너무 커요. 다시 찍어서 올려 주세요.',
+  TOO_MANY_PHOTOS: '책 한 권에는 사진을 60장까지 올릴 수 있어요.',
+  NO_PHOTOS: '먼저 책 사진을 올려 주세요.',
+  AI_NOT_CONFIGURED: 'AI 키가 아직 설정되지 않았어요. Apps Script 편집기의 프로젝트 설정 > 스크립트 속성에 GEMINI_API_KEY를 추가해 주세요.',
+  AI_BAD_KEY: 'AI 키가 맞지 않거나 만료됐어요. Google AI Studio에서 키를 확인해 주세요.',
+  AI_RATE_LIMIT: '오늘 쓸 수 있는 무료 AI 사용량을 다 썼거나 요청이 너무 많아요. 잠시 뒤나 내일 다시 시도해 주세요.',
+  AI_BUSY: 'AI 서버가 지금 바빠요. 1~2분 뒤 다시 눌러 주세요.',
+  AI_FAILED: 'AI가 초안을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+  AI_BAD_OUTPUT: 'AI가 쓸 수 있는 문제를 만들지 못했어요. 사진이 잘 보이는지 확인하고 다시 시도해 주세요.',
 };
+const PHOTO_MAX_SIDE = 1600, PHOTO_QUALITY = 0.82;
 let password = '', overview = {books: [], requests: []}, editing = null, dirty = false, busy = false;
 
 function errorMessage(res) {
   if (res?.error === 'INVALID_QUESTION') return `${res.number}번 문제를 확인해 주세요. 문제, 보기 2개 이상, 정답이 모두 있어야 하고 정답 보기는 비어 있으면 안 돼요.`;
+  if (res?.error === 'AI_FAILED' && res.detail) return `${MESSAGES.AI_FAILED} (오류: ${res.status} ${res.detail})`;
   return MESSAGES[res?.error] || '서버 응답을 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요.';
 }
-async function call(action, payload = {}) {
-  const response = await fetch(TEACHER_API_URL, {method: 'POST', body: JSON.stringify({action, password, ...payload}), signal: AbortSignal.timeout(30000)});
+async function call(action, payload = {}, timeout = 30000) {
+  const response = await fetch(TEACHER_API_URL, {method: 'POST', body: JSON.stringify({action, password, ...payload}), signal: AbortSignal.timeout(timeout)});
   if (!response.ok) throw new Error('NETWORK');
   return response.json();
 }
 function setBusy(value) {
   busy = value;
-  document.querySelectorAll('#appView button, #loginBtn').forEach(b => { b.disabled = value; });
+  document.querySelectorAll('#appView button, #loginBtn, #photoInput').forEach(b => { b.disabled = value; });
 }
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -100,6 +112,7 @@ function questionBlock(question, index) {
   const legend = el('legend', '', `${index + 1}번 문제`);
   const text = el('textarea', 'textarea question-text'); text.rows = 2; text.value = question.text || ''; text.setAttribute('aria-label', `${index + 1}번 문제 내용`);
   set.append(legend, text);
+  if (question.source) set.append(el('p', 'question-source', `AI 초안 근거: ${question.source}`));
   for (let i = 0; i < 4; i++) {
     const row = el('div', 'choice-row'), radio = el('input'), input = el('input', 'input is-small choice-text');
     radio.type = 'radio'; radio.name = `answer-${index}`; radio.value = String(i + 1); radio.checked = question.answer === i + 1;
@@ -130,7 +143,9 @@ function openEditor(book) {
   renderQuestions(book.questions.length ? book.questions : [{text: '', choices: ['', '', '', ''], answer: null}]);
   $('editorStatus').textContent = ''; $('globalStatus').textContent = '';
   $('listView').hidden = true; $('editorView').hidden = false; dirty = false;
+  $('aiStatus').textContent = ''; $('photoProgress').hidden = true;
   $('editorHeading').focus();
+  refreshPhotos();
 }
 function closeEditor() {
   if (dirty && !confirm('저장하지 않은 내용이 있어요. 목록으로 돌아갈까요?')) return;
@@ -188,3 +203,95 @@ async function closeRequest(title) {
   finally { setBusy(false); }
 }
 window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+// ── 책 사진과 AI 초안 ─────────────────────────────
+let photoCount = 0;
+function photoTitle() { return $('edTitle').value.trim(); }
+function showPhotoCount(count) {
+  photoCount = count;
+  $('photoCount').textContent = count ? `이 책 사진 ${count}장이 올라와 있어요.` : '아직 올린 사진이 없어요.';
+}
+async function refreshPhotos() {
+  const title = photoTitle();
+  if (!title) { $('photoCount').textContent = '책 제목을 먼저 입력하면 사진을 올릴 수 있어요.'; photoCount = 0; return; }
+  try {
+    const res = await call('teacherListPhotos', {title});
+    if (res?.success && title === photoTitle()) showPhotoCount(res.count);
+  } catch { $('photoCount').textContent = '올린 사진 수를 확인하지 못했어요.'; }
+}
+$('edTitle').addEventListener('change', refreshPhotos);
+
+// 휴대폰 사진은 크니까 긴 쪽 1600px JPEG로 줄여서 보냅니다. 줄일 수 없는 환경이면 원본을 보냅니다.
+async function shrinkPhoto(file) {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('NO_CANVAS');
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return {data: canvas.toDataURL('image/jpeg', PHOTO_QUALITY), mimeType: 'image/jpeg'};
+  } catch {
+    const data = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
+    return {data, mimeType: file.type};
+  }
+}
+
+$('photoInput').onchange = async () => {
+  const files = [...$('photoInput').files].sort((a, b) => a.lastModified - b.lastModified || a.name.localeCompare(b.name, 'ko', {numeric: true}));
+  $('photoInput').value = '';
+  const title = photoTitle();
+  if (busy || !files.length) return;
+  if (!title) { $('aiStatus').textContent = '책 제목을 먼저 입력해 주세요.'; return; }
+  setBusy(true);
+  const bar = $('photoProgress'); bar.hidden = false; bar.max = files.length; bar.value = 0;
+  let done = 0;
+  try {
+    for (const file of files) {
+      $('aiStatus').textContent = `사진을 올리고 있어요. (${done + 1}/${files.length})`;
+      const photo = await shrinkPhoto(file);
+      const res = await call('teacherUploadPhoto', {title, data: photo.data, mimeType: photo.mimeType, index: photoCount}, 60000);
+      if (!res?.success) { $('aiStatus').textContent = `${done}장을 올렸어요. ${errorMessage(res)}`; return; }
+      showPhotoCount(res.count); done++; bar.value = done;
+    }
+    $('aiStatus').textContent = `사진 ${done}장을 올렸어요. 다 올렸으면 ‘AI 초안 만들기’를 눌러 주세요.`;
+  } catch {
+    $('aiStatus').textContent = `${done}장을 올린 뒤 연결이 끊겼어요. 남은 사진을 다시 올려 주세요.`;
+  } finally { setBusy(false); bar.hidden = true; }
+};
+
+$('draftBtn').onclick = async () => {
+  const title = photoTitle();
+  if (busy) return;
+  if (!title) { $('aiStatus').textContent = '책 제목을 먼저 입력해 주세요.'; return; }
+  if (!photoCount) { $('aiStatus').textContent = MESSAGES.NO_PHOTOS; return; }
+  const hasQuestions = collectQuestions().some(q => q.text || q.choices.some(Boolean));
+  if (hasQuestions && !confirm('지금 적힌 문제를 AI 초안으로 바꿀까요? 저장하기 전까지는 시트에 반영되지 않아요.')) return;
+  setBusy(true);
+  $('aiStatus').textContent = `AI가 사진 ${photoCount}장을 읽고 문제를 만들고 있어요. 2~3분 걸릴 수 있으니 이 화면을 닫지 말고 기다려 주세요.`;
+  try {
+    const res = await call('teacherDraftQuiz', {book: {title, author: $('edAuthor').value.trim(), level: $('edLevel').value.trim()}}, 360000);
+    if (!res?.success) { $('aiStatus').textContent = errorMessage(res); return; }
+    renderQuestions(res.questions.map((q, i) => ({...q, source: res.pages?.[i] || ''})));
+    const note = `AI 초안 (사진 ${res.photos}장${res.totalPhotos > res.photos ? ` / 전체 ${res.totalPhotos}장` : ''})${res.notes ? ` · 확인할 점: ${res.notes}` : ''}`;
+    $('edMemo').value = [$('edMemo').value.trim(), note].filter(Boolean).join('\n');
+    dirty = true;
+    $('aiStatus').textContent = `AI가 ${res.questions.length}문제 초안을 만들었어요. 문제와 정답을 하나씩 확인하고 고친 뒤 ‘저장’을 눌러 주세요.${res.notes ? ' 메모의 확인할 점도 봐 주세요.' : ''}`;
+  } catch {
+    $('aiStatus').textContent = 'AI 응답을 기다리다 연결이 끊겼어요. 잠시 뒤 다시 눌러 주세요.';
+  } finally { setBusy(false); }
+};
+
+$('clearPhotosBtn').onclick = async () => {
+  const title = photoTitle();
+  if (busy || !title || !photoCount) return;
+  if (!confirm(`‘${title}’ 사진 ${photoCount}장을 모두 지울까요? 드라이브 휴지통에서 30일 동안 되살릴 수 있어요.`)) return;
+  setBusy(true);
+  try {
+    const res = await call('teacherClearPhotos', {title});
+    if (res?.success) { showPhotoCount(0); $('aiStatus').textContent = '사진을 모두 지웠어요. 다시 올려 주세요.'; }
+    else $('aiStatus').textContent = errorMessage(res);
+  } catch { $('aiStatus').textContent = '사진을 지웠는지 확인하지 못했어요. 새로고침해 주세요.'; }
+  finally { setBusy(false); }
+};
