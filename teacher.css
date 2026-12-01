@@ -55,13 +55,26 @@ body{background:var(--paper);color:var(--ink);font-family:var(--font-body);min-h
 .question-source{font-size:12px;color:var(--ink-faint);margin:2px 0 6px}
 .section-head #batchOpenBtn{margin-left:auto}
 .batch-panel{margin:10px 0 14px}
+.batch-grid{display:grid;gap:16px}
+.batch-side{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;align-self:start}
+.batch-count{margin-bottom:8px}
+.batch-count.is-over b{color:#a2302a}
+.batch-side .teacher-status:empty{display:none}
+.batch-side .teacher-status{margin-top:10px}
+.batch-results:empty{display:none}
+/* 넓은 화면에서는 패널을 옆으로 넓혀 오른쪽에 '만들기 시작'과 진행 현황을 붙여 둡니다. */
+@media(min-width:1180px){
+  .batch-panel{width:min(1440px,calc(100vw - 64px));margin-left:calc((100% - min(1440px,calc(100vw - 64px)))/2)}
+  .batch-grid{grid-template-columns:minmax(0,1fr) minmax(340px,440px)}
+  .batch-side{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}
+}
 .batch-panel fieldset{border:0;padding:0;margin:0}
 .batch-list{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}
 .batch-item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 .batch-item label{flex:1 1 200px;cursor:pointer;overflow-wrap:anywhere}
 .batch-item input[type=checkbox]{width:18px;height:18px}
 .batch-level{width:64px}
-.batch-results{margin:10px 0 0 1.2em;display:grid;gap:4px;font-size:14px}
+.batch-results{margin:10px 0 0 1.4em;display:grid;gap:4px;font-size:14px}
 .batch-result{line-height:1.6;color:var(--ink-soft)}
 .batch-result.is-working{color:var(--ink);font-weight:700}
 .batch-result.is-done{color:#1d6440}

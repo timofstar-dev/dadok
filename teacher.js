@@ -349,6 +349,7 @@ $('clearPhotosBtn').onclick = async () => {
 // 이 화면이 기존 teacherSaveQuiz로 '검토중' 저장합니다. 학생에게는 승인 전까지 보이지 않습니다.
 const GENERATE_URL = '/api/quiz/generate';
 const BATCH_MAX = 10;
+let BUSY_RETRY_WAIT = 20000;
 const BATCH_MESSAGES = {
   AI_NOT_CONFIGURED: 'AI 키가 아직 없어요. Cloudflare Pages(sca-dadok) > 설정 > 변수 및 비밀에 GEMINI_API_KEY를 넣어 주세요.',
   SERVER_UNREACHABLE: '퀴즈 서버(Apps Script)에 연결하지 못했어요.',
@@ -383,7 +384,15 @@ function renderBatchRequests() {
     list.append(item);
   });
   if (!list.childElementCount) list.append(el('li', 'empty-note', '열려 있는 출제 요청이 없어요. 아래에 책을 직접 적어 주세요.'));
+  updatePicked();
 }
+function updatePicked() {
+  const count = batchBooks().length;
+  $('batchPicked').textContent = count;
+  $('batchPicked').parentElement.classList.toggle('is-over', count > BATCH_MAX);
+}
+$('batchRequestList').addEventListener('change', updatePicked);
+$('batchExtra').addEventListener('input', updatePicked);
 function batchBooks() {
   const picked = [...$('batchRequestList').querySelectorAll('.batch-item')].filter(item => item.querySelector('input[type=checkbox]').checked)
     .map(item => ({...splitTitle(item.querySelector('input[type=checkbox]').dataset.title), level: item.querySelector('.batch-level').value}));
@@ -429,14 +438,28 @@ async function runBatch() {
   const label = book => `${book.title}${book.author ? ` (${book.author})` : ''}`;
   const rows = books.map(book => { const li = el('li', 'batch-result', `${label(book)} — 기다리는 중`); results.append(li); return li; });
   let made = 0, flagged = 0, skipped = 0, failed = 0, stopped = false;
+  // AI 서버가 바빠서 못 만든 책은 끝에 잠깐 쉬었다가 한 번 더 해 봅니다.
+  const queue = books.map((book, i) => ({book, row: rows[i], round: 1}));
+  let done = 0, rested = false;
   try {
-    for (const [i, book] of books.entries()) {
-      const row = rows[i], name = label(book);
+    while (queue.length) {
+      const {book, row, round} = queue.shift(), name = label(book);
       if (stopped) { row.textContent = `${name} — 멈춤`; continue; }
-      $('batchStatus').textContent = `${i + 1}/${books.length}권째 만들고 있어요. 이 화면을 닫지 말고 기다려 주세요.`;
-      row.textContent = `${name} — AI가 문제를 만드는 중…`; row.className = 'batch-result is-working';
+      if (round === 2 && !rested) {
+        rested = true;
+        $('batchStatus').textContent = `AI 서버가 바빴던 책을 ${BUSY_RETRY_WAIT / 1000}초 뒤 다시 해 볼게요.`;
+        await new Promise(resolve => setTimeout(resolve, BUSY_RETRY_WAIT));
+      }
+      $('batchStatus').textContent = round === 1 ? `${done + 1}/${books.length}권째 만들고 있어요. 이 화면을 닫지 말고 기다려 주세요.` : `‘${book.title}’을 다시 만들어 보고 있어요.`;
+      row.textContent = `${name} — AI가 문제를 만드는 중…${round === 2 ? ' (다시 시도)' : ''}`; row.className = 'batch-result is-working';
       let res;
       try { res = await generateOne(book); } catch { res = {success: false, error: 'NETWORK'}; }
+      if (!res?.success && res?.error === 'AI_BUSY' && round === 1) {
+        row.className = 'batch-result is-skipped'; row.textContent = `${name} — AI 서버가 바빠서 조금 뒤 다시 해 볼게요.`;
+        queue.push({book, row, round: 2}); done++;
+        continue;
+      }
+      if (round === 1) done++;
       if (!res?.success) {
         failed++; row.className = 'batch-result is-failed';
         row.textContent = `${name} — 만들지 못했어요. ${batchError(res)}`;
