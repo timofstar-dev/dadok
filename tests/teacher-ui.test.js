@@ -143,3 +143,51 @@ test('AI problems are explained in plain words',async t=>{
   await p.click('draftBtn');
   assert.match(p.$('aiStatus').textContent,/무료 AI 사용량/);
 });
+
+test('batch AI quiz saves known books as review drafts with flags and skips unknown ones',async t=>{
+  const savedBooks=[];
+  const aiQs=Array.from({length:10},(_,i)=>({text:`질문${i+1}`,choices:['가','나','다','라'],answer:2,flag:i===2?'결말 확인':''}));
+  const p=await page(t,body=>{
+    if(!body.action){
+      if(body.title==='모르는 책') return {success:true,skipped:true,reason:'AI가 이 책을 잘 몰라요.'};
+      return {success:true,familiarity:'high',identified:'샬롯의 거미줄',summary:'우정',questions:aiQs};
+    }
+    if(body.action==='teacherSaveQuiz'){savedBooks.push(body);return {success:true,id:'Q010'};}
+    if(body.action==='teacherSetStatus') return {success:true};
+    return {success:true,books:savedBooks.map(s=>book('Q010','검토중',{title:s.book.title,memo:s.book.memo,questions:s.questions})),requests:[{title:'샬롯의 거미줄(E. B. 화이트)',count:3,latest:'4학년 유럽반 하늘',status:'요청'}]};
+  });
+  await p.login('teacher-pass');
+  await p.click('batchOpenBtn');
+  assert.equal(p.$('batchPanel').hidden,false);
+  assert.equal(p.w.document.querySelector('.batch-level').value,'4','grade comes from the request');
+  p.$('batchExtra').value='모르는 책 5';
+  await p.$('batchRunBtn').onclick();await p.flush();
+  const gen=p.calls.filter(c=>!c.action);
+  assert.deepEqual(gen.map(c=>[c.title,c.author,c.level,c.password]),[['샬롯의 거미줄','E. B. 화이트','4','teacher-pass'],['모르는 책','','5','teacher-pass']]);
+  assert.equal(savedBooks.length,1,'only the known book is saved');
+  assert.equal(savedBooks[0].questions.length,10);
+  assert.deepEqual(Object.keys(savedBooks[0].questions[0]),['text','choices','answer'],'flags stay out of the question sheet');
+  assert.match(savedBooks[0].book.memo,/확인 필요 3번: 결말 확인/);
+  assert.deepEqual(p.calls.find(c=>c.action==='teacherSetStatus'),{action:'teacherSetStatus',password:'teacher-pass',bookId:'Q010',status:'검토중'});
+  assert.match(p.$('batchResults').textContent,/Q010 검토중으로 저장.*확인 필요 1문제/);
+  assert.match(p.$('batchResults').textContent,/모르는 책 — 건너뜀/);
+  assert.match(p.$('batchStatus').textContent,/저장 1권\(확인 필요 1권\) · 건너뜀 1권/);
+  // 목록 카드와 편집 화면에 확인 표시가 보이고, '확인했어요'로 지울 수 있다
+  p.$('statusFilter').value='확인필요';p.$('statusFilter').onchange();
+  assert.match(p.w.document.querySelector('.book-card').textContent,/확인 필요 1문제/);
+  p.w.document.querySelector('.book-card').onclick();
+  const flagged=p.w.document.querySelectorAll('.question-item')[2];
+  assert.match(flagged.textContent,/결말 확인/);
+  flagged.querySelector('.flag-box button').onclick();
+  assert.doesNotMatch(p.$('edMemo').value,/확인 필요 3번/);
+  assert.equal(p.w.document.querySelectorAll('.question-item.is-flagged').length,0);
+});
+
+test('batch stops early when the AI key is missing',async t=>{
+  const p=await page(t,body=>!body.action?{success:false,error:'AI_NOT_CONFIGURED'}:{success:true,books:[],requests:[{title:'가',count:1,latest:'3학년',status:'요청'},{title:'나',count:1,latest:'3학년',status:'요청'}]});
+  await p.login('teacher-pass');
+  await p.click('batchOpenBtn');
+  await p.$('batchRunBtn').onclick();
+  assert.equal(p.calls.filter(c=>!c.action).length,1);
+  assert.match(p.$('batchResults').textContent,/GEMINI_API_KEY.*나 — 멈춤/s);
+});
