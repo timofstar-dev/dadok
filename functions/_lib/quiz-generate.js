@@ -100,7 +100,26 @@ export async function askGemini({book, apiKey, model, fetchImpl}) {
   try { return JSON.parse(text); } catch { throw {code: 'AI_BAD_OUTPUT'}; }
 }
 
-export function createQuizGenerateEndpoint({fetchImpl = (...a) => fetch(...a), random = Math.random} = {}) {
+export const FALLBACK_MODEL = 'gemini-flash-lite-latest';
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Gemini는 사람이 몰리면 503(바쁨)을 자주 돌려줍니다. 같은 모델로 잠깐 쉬었다 두 번 더 해 보고,
+// 그래도 바쁘면 가벼운 모델로 한 번 더 해 봅니다. 키·사용량 오류는 다시 해도 같아서 바로 돌려줍니다.
+export async function askWithRetry({book, apiKey, model, fallback = FALLBACK_MODEL, fetchImpl, delays = [2000, 5000]}) {
+  const plan = [model, ...delays.map(() => model), ...(fallback && fallback !== model ? [fallback] : [])];
+  let lastError;
+  for (const [i, m] of plan.entries()) {
+    if (i > 0) await wait(delays[i - 1] ?? 1000);
+    try { return {raw: await askGemini({book, apiKey, model: m, fetchImpl}), model: m}; }
+    catch (error) {
+      lastError = error;
+      if (error?.code !== 'AI_BUSY') throw error;
+    }
+  }
+  throw lastError;
+}
+
+export function createQuizGenerateEndpoint({fetchImpl = (...a) => fetch(...a), random = Math.random, delays} = {}) {
   return async function onRequest(context) {
     const {request, env = {}} = context;
     if (request.method !== 'POST') return new Response(null, {status: 405, headers: {Allow: 'POST'}});
@@ -125,10 +144,10 @@ export function createQuizGenerateEndpoint({fetchImpl = (...a) => fetch(...a), r
     // 2) AI 초안
     if (!env.GEMINI_API_KEY) return json({success: false, error: 'AI_NOT_CONFIGURED'}, 503);
     try {
-      const raw = await askGemini({book, apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL || DEFAULT_MODEL, fetchImpl});
+      const {raw, model} = await askWithRetry({book, apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL || DEFAULT_MODEL, fallback: env.GEMINI_FALLBACK_MODEL ?? FALLBACK_MODEL, fetchImpl, delays});
       const draft = cleanDraft(raw, random);
       if (draft.error) return json({success: false, error: draft.error}, 502);
-      return json({success: true, book, model: env.GEMINI_MODEL || DEFAULT_MODEL, ...draft});
+      return json({success: true, book, model, ...draft});
     } catch (error) {
       const code = error?.code || 'AI_FAILED';
       return json({success: false, error: code, status: error?.status, detail: error?.detail}, code === 'AI_RATE_LIMIT' ? 429 : 502);

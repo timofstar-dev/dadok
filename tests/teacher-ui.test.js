@@ -183,6 +183,25 @@ test('batch AI quiz saves known books as review drafts with flags and skips unkn
   assert.equal(p.w.document.querySelectorAll('.question-item.is-flagged').length,0);
 });
 
+test('books that hit a busy AI server are tried once more at the end',async t=>{
+  const tries={};
+  const aiQs=Array.from({length:10},(_,i)=>({text:`질문${i+1}`,choices:['가','나','다','라'],answer:1,flag:''}));
+  const p=await page(t,body=>{
+    if(!body.action){tries[body.title]=(tries[body.title]||0)+1;return body.title==='가'&&tries['가']===1?{success:false,error:'AI_BUSY'}:{success:true,familiarity:'high',identified:body.title,questions:aiQs};}
+    if(body.action==='teacherSaveQuiz') return {success:true,id:'Q0'+Object.keys(tries).length};
+    if(body.action==='teacherSetStatus') return {success:true};
+    return {success:true,books:[],requests:[{title:'가',count:1,latest:'3학년',status:'요청'},{title:'나',count:1,latest:'3학년',status:'요청'}]};
+  });
+  p.w.eval('BUSY_RETRY_WAIT=0');
+  await p.login('teacher-pass');
+  await p.click('batchOpenBtn');
+  assert.equal(p.$('batchPicked').textContent,'2');
+  await p.$('batchRunBtn').onclick();
+  assert.deepEqual(tries,{가:2,나:1});
+  assert.match(p.$('batchStatus').textContent,/저장 2권/);
+  assert.doesNotMatch(p.$('batchResults').textContent,/바빠/);
+});
+
 test('batch stops early when the AI key is missing',async t=>{
   const p=await page(t,body=>!body.action?{success:false,error:'AI_NOT_CONFIGURED'}:{success:true,books:[],requests:[{title:'가',count:1,latest:'3학년',status:'요청'},{title:'나',count:1,latest:'3학년',status:'요청'}]});
   await p.login('teacher-pass');
