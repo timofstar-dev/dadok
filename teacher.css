@@ -53,4 +53,23 @@ body{background:var(--paper);color:var(--ink);font-family:var(--font-body);min-h
 .photo-input:focus-visible+.photo-pick{outline:3px solid var(--focus);outline-offset:2px}
 .ai-panel .progress{margin:10px 0 0}
 .question-source{font-size:12px;color:var(--ink-faint);margin:2px 0 6px}
+.section-head #batchOpenBtn{margin-left:auto}
+.batch-panel{margin:10px 0 14px}
+.batch-panel fieldset{border:0;padding:0;margin:0}
+.batch-list{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}
+.batch-item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.batch-item label{flex:1 1 200px;cursor:pointer;overflow-wrap:anywhere}
+.batch-item input[type=checkbox]{width:18px;height:18px}
+.batch-level{width:64px}
+.batch-results{margin:10px 0 0 1.2em;display:grid;gap:4px;font-size:14px}
+.batch-result{line-height:1.6;color:var(--ink-soft)}
+.batch-result.is-working{color:var(--ink);font-weight:700}
+.batch-result.is-done{color:#1d6440}
+.batch-result.is-flagged{color:#6b4a07}
+.batch-result.is-failed{color:#a2302a}
+.flag-chip{display:inline-block;align-self:flex-start;font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;background:#ffe3b3;color:#7a4a00}
+.question-item.is-flagged fieldset{border-left:4px solid #f0a020;padding-left:10px}
+.flag-box{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff8e6;border-radius:8px;padding:6px 10px;margin:4px 0 8px}
+.flag-reason{flex:1 1 200px;font-size:13px;color:#6a5216}
+.book-card-memo{white-space:pre-line;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 @media(max-width:600px){.teacher-card{padding:16px}.editor-actions .button{flex:1 1 45%}.editor-spacer{display:none}.request-actions{white-space:normal}}

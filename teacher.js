@@ -74,20 +74,51 @@ $('loginForm').onsubmit = async e => {
   } finally { setBusy(false); }
 };
 
+// ── AI '확인 필요' 표시 ─────────────────────────────
+// 표시는 메모에 "확인 필요 3번: 이유" 줄로 남습니다. 시트 구조를 바꾸지 않고, 선생님이 '확인했어요'를 누르면 그 줄이 지워집니다.
+const FLAG_LINE = /^확인 필요 (\d+)번: (.*)$/;
+const WHOLE_FLAG = /^전체 확인 필요: /;
+function memoFlags(memo) {
+  const flags = new Map();
+  String(memo || '').split('\n').forEach(line => { const m = FLAG_LINE.exec(line.trim()); if (m) flags.set(Number(m[1]), m[2]); });
+  return flags;
+}
+function flagSummary(memo) {
+  const count = memoFlags(memo).size, whole = String(memo || '').split('\n').some(l => WHOLE_FLAG.test(l.trim()));
+  if (!count && !whole) return '';
+  return `확인 필요${count ? ` ${count}문제` : ''}${whole ? `${count ? ' · ' : ' '}전체 내용` : ''}`;
+}
+// 문제 하나를 지우면 뒤 번호의 표시도 한 칸씩 당깁니다.
+function shiftMemoFlags(memo, removed) {
+  return String(memo || '').split('\n').flatMap(line => {
+    const m = FLAG_LINE.exec(line.trim());
+    if (!m) return [line];
+    const n = Number(m[1]);
+    if (n === removed) return [];
+    return [n > removed ? `확인 필요 ${n - 1}번: ${m[2]}` : line];
+  }).join('\n');
+}
+function dropMemoFlag(memo, number) {
+  return String(memo || '').split('\n').filter(line => Number(FLAG_LINE.exec(line.trim())?.[1]) !== number).join('\n');
+}
+
 function renderList() {
   const filter = $('statusFilter').value, list = $('bookList');
   list.replaceChildren();
-  overview.books.filter(b => !filter || b.status === filter).forEach(book => {
+  const visible = book => !filter || (filter === '확인필요' ? book.status !== '승인' && flagSummary(book.memo) : book.status === filter);
+  overview.books.filter(visible).forEach(book => {
     const item = el('li'), button = el('button', 'book-card');
     button.type = 'button';
     const head = el('span', 'book-card-head');
     head.append(el('strong', '', book.author ? `${book.title} (${book.author})` : book.title), badge(book.status));
     button.append(head, el('span', 'book-card-meta', `${book.level ? `${book.level}단계 · ` : ''}${book.questions.length}문제 · ${book.id}`));
+    const flags = flagSummary(book.memo);
+    if (flags) button.append(el('span', 'flag-chip', flags));
     if (book.memo) button.append(el('span', 'book-card-memo', book.memo));
     button.onclick = () => openEditor(book);
     item.append(button); list.append(item);
   });
-  if (!list.childElementCount) list.append(el('li', 'empty-note', filter ? `${filter} 상태인 퀴즈가 없어요.` : '아직 퀴즈가 없어요. ‘새 퀴즈’로 만들어 보세요.'));
+  if (!list.childElementCount) list.append(el('li', 'empty-note', filter === '확인필요' ? '확인이 필요한 AI 초안이 없어요.' : filter ? `${filter} 상태인 퀴즈가 없어요.` : '아직 퀴즈가 없어요. ‘새 퀴즈’로 만들어 보세요.'));
 
   const body = $('requestList');
   body.replaceChildren();
@@ -107,11 +138,23 @@ function renderList() {
 }
 $('statusFilter').onchange = renderList;
 
-function questionBlock(question, index) {
-  const item = el('li', 'question-item'), set = el('fieldset');
+function questionBlock(question, index, flag) {
+  const item = el('li', `question-item${flag ? ' is-flagged' : ''}`), set = el('fieldset');
   const legend = el('legend', '', `${index + 1}번 문제`);
   const text = el('textarea', 'textarea question-text'); text.rows = 2; text.value = question.text || ''; text.setAttribute('aria-label', `${index + 1}번 문제 내용`);
-  set.append(legend, text);
+  set.append(legend);
+  if (flag) {
+    const box = el('div', 'flag-box'), ok = el('button', 'button is-small is-warning is-light', '확인했어요');
+    ok.type = 'button';
+    ok.onclick = () => {
+      $('edMemo').value = dropMemoFlag($('edMemo').value, index + 1);
+      item.classList.remove('is-flagged'); box.remove(); dirty = true;
+      $('editorStatus').textContent = `${index + 1}번 확인 표시를 지웠어요. ‘저장’을 눌러야 반영돼요.`;
+    };
+    box.append(el('span', 'flag-chip', '확인 필요'), el('span', 'flag-reason', flag), ok);
+    set.append(box);
+  }
+  set.append(text);
   if (question.source) set.append(el('p', 'question-source', `AI 초안 근거: ${question.source}`));
   for (let i = 0; i < 4; i++) {
     const row = el('div', 'choice-row'), radio = el('input'), input = el('input', 'input is-small choice-text');
@@ -121,12 +164,17 @@ function questionBlock(question, index) {
     row.append(radio, input); set.append(row);
   }
   const remove = el('button', 'button is-small is-white remove-question', '이 문제 지우기'); remove.type = 'button';
-  remove.onclick = () => { const all = collectQuestions(); all.splice(index, 1); renderQuestions(all); dirty = true; };
+  remove.onclick = () => {
+    const all = collectQuestions(); all.splice(index, 1);
+    $('edMemo').value = shiftMemoFlags($('edMemo').value, index + 1);
+    renderQuestions(all); dirty = true;
+  };
   set.append(remove); item.append(set);
   return item;
 }
 function renderQuestions(questions) {
-  $('questionList').replaceChildren(...questions.map(questionBlock));
+  const flags = memoFlags($('edMemo').value);
+  $('questionList').replaceChildren(...questions.map((q, i) => questionBlock(q, i, flags.get(i + 1))));
 }
 function collectQuestions() {
   return [...$('questionList').children].map(item => ({
@@ -295,3 +343,135 @@ $('clearPhotosBtn').onclick = async () => {
   } catch { $('aiStatus').textContent = '사진을 지웠는지 확인하지 못했어요. 새로고침해 주세요.'; }
   finally { setBusy(false); }
 };
+
+// ── AI로 퀴즈 일괄 만들기 ─────────────────────────────
+// Cloudflare 함수(/api/quiz/generate)가 비밀번호를 Apps Script로 확인하고 Gemini로 10문제를 만들면,
+// 이 화면이 기존 teacherSaveQuiz로 '검토중' 저장합니다. 학생에게는 승인 전까지 보이지 않습니다.
+const GENERATE_URL = '/api/quiz/generate';
+const BATCH_MAX = 10;
+const BATCH_MESSAGES = {
+  AI_NOT_CONFIGURED: 'AI 키가 아직 없어요. Cloudflare Pages(sca-dadok) > 설정 > 변수 및 비밀에 GEMINI_API_KEY를 넣어 주세요.',
+  SERVER_UNREACHABLE: '퀴즈 서버(Apps Script)에 연결하지 못했어요.',
+  FORBIDDEN: '이 화면에서만 쓸 수 있어요.',
+  NOT_DEPLOYED: '일괄 만들기 서버가 아직 배포되지 않았어요.',
+  NETWORK: '연결이 끊겼어요.',
+};
+const STOP_ERRORS = new Set(['WRONG_PASSWORD', 'TOO_MANY_ATTEMPTS', 'TEACHER_NOT_CONFIGURED', 'AI_NOT_CONFIGURED', 'AI_BAD_KEY', 'AI_RATE_LIMIT', 'FORBIDDEN', 'NOT_DEPLOYED']);
+const FAMILIARITY = {high: '잘 앎', medium: '큰 줄거리만 앎'};
+function batchError(res) { return BATCH_MESSAGES[res?.error] || errorMessage(res); }
+function splitTitle(raw) {
+  const title = String(raw || '').replace(/\s*[(\[].*$/, '').trim();
+  const author = ((/\(([^)]*)\)/.exec(raw || '') || [])[1] || '').trim();
+  return {title, author};
+}
+function parseExtraLine(line) {
+  const m = /^(.*?)(?:\s+(\d{1,2})\s*(?:학년)?)?$/.exec(line.trim());
+  const level = Number(m?.[2]);
+  return {...splitTitle(m?.[1] || ''), level: level >= 1 && level <= 12 ? String(level) : ''};
+}
+
+function renderBatchRequests() {
+  const list = $('batchRequestList');
+  list.replaceChildren();
+  overview.requests.forEach((request, i) => {
+    const item = el('li', 'batch-item'), box = el('input'), label = el('label', '', request.title), level = el('input', 'input is-small batch-level');
+    box.type = 'checkbox'; box.id = `batchPick${i}`; box.checked = i < BATCH_MAX; box.dataset.title = request.title;
+    label.htmlFor = box.id;
+    level.type = 'number'; level.min = 1; level.max = 12; level.value = (/(\d{1,2})학년/.exec(request.latest || '') || [])[1] || '';
+    level.setAttribute('aria-label', `${request.title} 학년`);
+    item.append(box, label, el('span', 'teacher-help', `${request.count}명`), level, el('span', 'teacher-help', '학년'));
+    list.append(item);
+  });
+  if (!list.childElementCount) list.append(el('li', 'empty-note', '열려 있는 출제 요청이 없어요. 아래에 책을 직접 적어 주세요.'));
+}
+function batchBooks() {
+  const picked = [...$('batchRequestList').querySelectorAll('.batch-item')].filter(item => item.querySelector('input[type=checkbox]').checked)
+    .map(item => ({...splitTitle(item.querySelector('input[type=checkbox]').dataset.title), level: item.querySelector('.batch-level').value}));
+  const extra = $('batchExtra').value.split('\n').filter(l => l.trim()).map(parseExtraLine);
+  const seen = new Set();
+  return [...picked, ...extra].filter(b => {
+    const key = b.title.replace(/\s/g, '');
+    if (!key || seen.has(key)) return false;
+    seen.add(key); return true;
+  });
+}
+
+// 메모는 500자까지라서 길면 줄거리 → 이유 길이 순서로 줄입니다.
+function draftMemo(res) {
+  const date = new Date().toLocaleDateString('ko-KR', {timeZone: 'Asia/Seoul'});
+  const head = `[AI 일괄 초안 ${date}] 책 이해도: ${FAMILIARITY[res.familiarity] || res.familiarity}${res.identified ? ` · ${res.identified}` : ''}`;
+  const whole = res.familiarity === 'medium' ? ['전체 확인 필요: AI가 세부 장면까지는 확실히 알지 못해요.'] : [];
+  const flags = res.questions.map((q, i) => q.flag ? `확인 필요 ${i + 1}번: ${q.flag}` : '').filter(Boolean);
+  const tries = [
+    [head, res.summary ? `줄거리: ${res.summary}` : '', ...whole, ...flags],
+    [head, ...whole, ...flags],
+    [head.slice(0, 60), ...whole, ...flags.map(f => f.slice(0, 40))],
+  ];
+  for (const parts of tries) {
+    const memo = parts.filter(Boolean).join('\n');
+    if (memo.length <= 500) return memo;
+  }
+  return tries[2].filter(Boolean).join('\n').slice(0, 500);
+}
+
+async function generateOne(book) {
+  const response = await fetch(GENERATE_URL, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password, ...book}), signal: AbortSignal.timeout(150000)});
+  try { return await response.json(); } catch { return {success: false, error: response.status === 404 || response.status === 405 ? 'NOT_DEPLOYED' : 'NETWORK'}; }
+}
+
+async function runBatch() {
+  if (busy) return;
+  const books = batchBooks();
+  if (!books.length) { $('batchStatus').textContent = '만들 책을 하나 이상 골라 주세요.'; return; }
+  if (books.length > BATCH_MAX) { $('batchStatus').textContent = `한 번에 ${BATCH_MAX}권까지 만들 수 있어요. 지금 ${books.length}권을 골랐어요.`; return; }
+  setBusy(true);
+  const results = $('batchResults'); results.replaceChildren();
+  const label = book => `${book.title}${book.author ? ` (${book.author})` : ''}`;
+  const rows = books.map(book => { const li = el('li', 'batch-result', `${label(book)} — 기다리는 중`); results.append(li); return li; });
+  let made = 0, flagged = 0, skipped = 0, failed = 0, stopped = false;
+  try {
+    for (const [i, book] of books.entries()) {
+      const row = rows[i], name = label(book);
+      if (stopped) { row.textContent = `${name} — 멈춤`; continue; }
+      $('batchStatus').textContent = `${i + 1}/${books.length}권째 만들고 있어요. 이 화면을 닫지 말고 기다려 주세요.`;
+      row.textContent = `${name} — AI가 문제를 만드는 중…`; row.className = 'batch-result is-working';
+      let res;
+      try { res = await generateOne(book); } catch { res = {success: false, error: 'NETWORK'}; }
+      if (!res?.success) {
+        failed++; row.className = 'batch-result is-failed';
+        row.textContent = `${name} — 만들지 못했어요. ${batchError(res)}`;
+        if (STOP_ERRORS.has(res?.error)) stopped = true;
+        continue;
+      }
+      if (res.skipped) {
+        skipped++; row.className = 'batch-result is-skipped';
+        row.textContent = `${name} — 건너뜀: ${res.reason}${res.duplicate ? '' : ' → 편집 화면에서 책 사진으로 만들어 주세요.'}`;
+        continue;
+      }
+      const memo = draftMemo(res);
+      let saved;
+      try {
+        saved = await call('teacherSaveQuiz', {book: {id: '', title: book.title, author: book.author, level: String(book.level || ''), memo}, questions: res.questions.map(({text, choices, answer}) => ({text, choices, answer}))});
+      } catch { saved = null; }
+      if (!saved?.success) { failed++; row.className = 'batch-result is-failed'; row.textContent = `${name} — AI 초안은 만들었지만 저장하지 못했어요. ${errorMessage(saved)}`; continue; }
+      try { await call('teacherSetStatus', {bookId: saved.id, status: '검토중'}); } catch { /* 새 퀴즈는 원래 검토중이라 실패해도 학생에게 공개되지 않습니다. */ }
+      made++;
+      const flags = flagSummary(memo); if (flags) flagged++;
+      row.className = `batch-result ${flags ? 'is-flagged' : 'is-done'}`;
+      row.textContent = `${name} — ${saved.id} 검토중으로 저장 · ${res.questions.length}문제${flags ? ` · ${flags}` : ' · 표시된 문제 없음(그래도 한 번 훑어봐 주세요)'}`;
+    }
+  } finally {
+    try { await loadOverview(); } catch { /* 목록 새로고침 실패는 아래 안내로 충분합니다. */ }
+    setBusy(false);
+    $('batchStatus').textContent = `끝났어요. 저장 ${made}권(확인 필요 ${flagged}권) · 건너뜀 ${skipped}권 · 실패 ${failed}권.${stopped ? ' 같은 오류가 이어질 것 같아 나머지는 멈췄어요.' : ''}${made ? ' 위 목록에서 ‘AI 확인 필요’로 골라 확인한 뒤 승인해 주세요.' : ''}`;
+  }
+}
+
+$('batchOpenBtn').onclick = () => {
+  if (busy) return;
+  renderBatchRequests();
+  $('batchPanel').hidden = false; $('batchStatus').textContent = ''; $('batchResults').replaceChildren();
+  $('batchHeading').focus();
+};
+$('batchCloseBtn').onclick = () => { if (!busy) $('batchPanel').hidden = true; };
+$('batchRunBtn').onclick = runBatch;
