@@ -86,3 +86,7 @@ body{background:var(--paper);color:var(--ink);font-family:var(--font-body);min-h
 .flag-reason{flex:1 1 200px;font-size:13px;color:#6a5216}
 .book-card-memo{white-space:pre-line;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 @media(max-width:600px){.teacher-card{padding:16px}.editor-actions .button{flex:1 1 45%}.editor-spacer{display:none}.request-actions{white-space:normal}}
+
+/* 학교 업무 대시보드 칸 안(?embed): 학교 머리줄을 숨기고 여백을 줄임 */
+.embed .teacher-top{display:none}
+.embed .teacher-shell{padding-top:12px;padding-bottom:24px}
