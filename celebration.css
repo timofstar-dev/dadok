@@ -1,0 +1,50 @@
+/* 세계 일주 완주 축하 화면 (celebration.js) — 금색은 축하 순간에만 */
+.finish-celebration{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:20px;overflow:hidden;
+  background:radial-gradient(circle at 50% 42%,rgba(232,185,49,.35),transparent 42%),radial-gradient(ellipse at 50% 120%,#1E5FB4 0%,#172A57 55%,#0B1530 100%);
+  opacity:0;transition:opacity .35s ease-out}
+.finish-celebration.is-open{opacity:1}
+.finish-celebration.is-leaving{opacity:0;transition-duration:.25s}
+.finish-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+.finish-rays{position:absolute;left:50%;top:42%;width:170vmax;height:170vmax;margin:-85vmax 0 0 -85vmax;pointer-events:none;z-index:0;
+  background:repeating-conic-gradient(from 0deg,rgba(255,216,107,.16) 0deg 9deg,transparent 9deg 22.5deg);
+  -webkit-mask:radial-gradient(circle,#000 8%,transparent 55%);z-index:0;mask:radial-gradient(circle,#000 8%,transparent 55%);
+  animation:finish-spin 24s linear 1 both}
+.finish-card{position:relative;z-index:1;width:min(440px,100%);text-align:center;color:var(--sein-navy,#172A57);
+  background:linear-gradient(180deg,#FFFDF4,#FFF4CC);border:4px solid var(--sein-gold,#E8B931);border-radius:28px;
+  padding:92px 26px 26px;margin-top:60px;box-shadow:0 0 0 6px rgba(255,255,255,.18),0 24px 70px rgba(0,0,0,.45),0 0 80px rgba(232,185,49,.45);
+  transform:scale(.6) translateY(30px);opacity:0}
+.finish-celebration.is-open .finish-card{animation:finish-pop .7s cubic-bezier(.2,1.6,.4,1) .15s forwards}
+.finish-medal{position:absolute;left:50%;top:-74px;width:118px;margin-left:-59px;filter:drop-shadow(0 8px 16px rgba(0,0,0,.35))}
+.finish-medal svg{display:block;width:100%;height:auto}
+.finish-celebration.is-open .finish-medal{animation:finish-drop .9s cubic-bezier(.3,1.5,.5,1) .35s both}
+.finish-medal::after{content:"";position:absolute;inset:40% 10% 0;border-radius:50%;
+  background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.85) 50%,transparent 65%);background-size:250% 100%;
+  -webkit-mask:radial-gradient(circle,#000 62%,transparent 64%);mask:radial-gradient(circle,#000 62%,transparent 64%);
+  animation:finish-shine 1.4s ease-in-out 1.2s 2 both}
+.finish-eyebrow{font-family:var(--font-display);color:#9A6F00;font-size:1.05rem;letter-spacing:.04em;margin:0}
+.finish-title{font-family:var(--font-display);font-size:clamp(2.2rem,8vw,3rem);line-height:1.15;margin:4px 0 10px;
+  background:linear-gradient(180deg,#1E5FB4,#172A57);-webkit-background-clip:text;background-clip:text;color:transparent}
+.finish-message{font-size:1.05rem;line-height:1.6;color:var(--ink-soft,#3A4D74);margin:0 auto 12px;max-width:34ch;word-break:keep-all}
+.finish-steps{display:flex;align-items:baseline;justify-content:center;gap:6px;margin:0 0 14px;font-family:var(--font-display);color:var(--sein-navy,#172A57)}
+.finish-count{font-size:3.2rem;line-height:1;color:#B5850F;font-variant-numeric:tabular-nums;text-shadow:0 2px 0 #fff}
+.finish-steps span{font-size:1.3rem}
+.finish-stamps{list-style:none;display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin:0 0 20px;padding:0}
+.finish-stamps li{width:40px;height:40px;display:grid;place-items:center;font-size:1.35rem;border-radius:50%;
+  background:#fff;border:2px dashed var(--sein-gold,#E8B931);transform:scale(0) rotate(-30deg)}
+.finish-celebration.is-open .finish-stamps li{animation:finish-stamp .45s cubic-bezier(.3,1.8,.5,1) calc(.9s + var(--i) * .16s) forwards}
+.finish-stamps li:last-child{border-style:solid;background:var(--sein-gold-soft,#FFF4CC);box-shadow:0 0 0 3px rgba(232,185,49,.35)}
+.finish-button.button{min-height:52px;min-width:180px;font-family:var(--font-display);font-size:1.25rem;color:#172A57;border:0;border-radius:999px;
+  background:linear-gradient(180deg,#FFD86B,#E8B931);box-shadow:0 5px 0 #B5850F,0 10px 20px rgba(181,133,15,.35);transition:transform .12s,box-shadow .12s}
+.finish-button.button:hover{color:#172A57;transform:translateY(-1px)}
+.finish-button.button:active{transform:translateY(4px);box-shadow:0 1px 0 #B5850F}
+.finish-button.button:focus-visible{outline:3px solid var(--sein-blue,#1E5FB4);outline-offset:4px}
+@media(max-width:420px){.finish-card{padding:88px 16px 22px}.finish-stamps{gap:4px}.finish-stamps li{width:34px;height:34px;font-size:1.1rem}}
+@keyframes finish-pop{to{transform:none;opacity:1}}
+@keyframes finish-drop{from{transform:translateY(-60px) rotate(-25deg) scale(.4);opacity:0}to{transform:none;opacity:1}}
+@keyframes finish-stamp{to{transform:none}}
+@keyframes finish-spin{to{transform:rotate(180deg)}}
+@keyframes finish-shine{from{background-position:150% 0}to{background-position:-50% 0}}
+@media(prefers-reduced-motion:reduce){
+  .finish-celebration,.finish-celebration *{animation:none!important;transition:none!important}
+  .finish-card,.finish-stamps li{transform:none;opacity:1}
+}

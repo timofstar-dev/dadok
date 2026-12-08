@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const {
-  STOPS, getJourney, layoutTravelers, MARKER_WIDTH, MARKER_HEIGHT, MAP_PADDING
+  STOPS, FINISH_STEPS, crossesFinish, getJourney, layoutTravelers, MARKER_WIDTH, MARKER_HEIGHT, MAP_PADDING
 } = require('../journey-model.js');
 
 test('departure, intermediate positions and destination boundaries follow the original thresholds', () => {
@@ -129,4 +129,14 @@ test('30 nearby children occupy a compact group while all nameplates stay separa
   assert.ok(width * height <= 420 * 384 * 0.65, `group spreads over ${width}×${height}`);
   assert.ok(Math.max(...layout.map(s => Math.hypot(s.displayX - s.x, s.displayY - s.y))) < 160);
   checkBoundsAndCollisions(layout,1200,780);
+});
+
+test('celebrates only the record that first reaches the 3000-step finish', () => {
+  assert.equal(FINISH_STEPS, 3000);
+  assert.equal(crossesFinish(2999, 1), true);
+  assert.equal(crossesFinish(2990, 40), true);
+  assert.equal(crossesFinish(2998, 1), false);
+  assert.equal(crossesFinish(3000, 20), false);
+  assert.equal(crossesFinish(2999, 0), false);
+  assert.equal(crossesFinish('x', 10), false);
 });

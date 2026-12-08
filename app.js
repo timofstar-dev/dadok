@@ -230,10 +230,23 @@ function clearAfterSave() {
   const form = $('readingForm');
   form.elements.bookTitle.value=''; form.elements.pages.value=''; setTodayDate(); updateQuizHint();
 }
-function showSuccess(steps, detail) {
+// 저장 전 이 학생의 그 학년도 누적 걸음 (전체 기록을 아직 못 불러왔으면 null)
+function studentTotalBefore(data) {
+  if (!journeyDataReady || !data) return null;
+  const year = SchoolModel.schoolYear(data.date, config), g = SchoolModel.gradeNumber(data.grade);
+  if (!Number.isInteger(year)) return null;
+  return SchoolModel.filterYear(allLogs, year, config)
+    .filter(r => SchoolModel.gradeNumber(r[1]) === g && r[2] === data.className && r[3] === data.studentName)
+    .reduce((sum, r) => sum + stepsOf(r), 0);
+}
+function showSuccess(steps, detail, data) {
   $('acquiredSteps').textContent = steps;
   $('successDetail').textContent = detail || ''; $('successDetail').hidden = !detail;
   $('successModal').classList.add('is-active');
+  const before = studentTotalBefore(data);
+  if (before !== null && JourneyModel.crossesFinish(before, steps) && window.Celebration) {
+    Celebration.finish({name: data.studentName, before, after: before + Number(steps)});
+  }
 }
 async function refreshAfterSave() {
   updateFormRoster();
@@ -302,7 +315,7 @@ $('quizForm').onsubmit = async function(e) {
   if (res?.success && res.passed === true && Number.isFinite(Number(res.steps))) {
     closeQuiz(); clearAfterSave();
     const detail = res.deduction ? `퀴즈 ${res.score}점 통과 (${res.correct}/${res.total}) · 퀴즈 감점 −${res.deduction}걸음` : `퀴즈 ${res.score}점 만점 통과! 감점 없이 모두 받았어요.`;
-    showSuccess(Number(res.steps), detail);
+    showSuccess(Number(res.steps), detail, quiz.data);
     $('saveStatus').textContent = '퀴즈를 통과해서 기록을 저장했습니다.';
     await refreshAfterSave();
   } else if (res?.success && res.passed === false) {
@@ -338,7 +351,7 @@ $('readingForm').onsubmit = async function(e) {
     else {
       const steps=SchoolModel.confirmedSteps(result);
       saved=true;
-      clearAfterSave(); showSuccess(steps,'');
+      clearAfterSave(); showSuccess(steps,'',data);
       $('saveStatus').textContent=result.quizRequested ? '기록을 저장했습니다. 이 책의 퀴즈 출제를 선생님께 요청했어요.' : '기록을 저장했습니다.';
     }
   } catch(error) {

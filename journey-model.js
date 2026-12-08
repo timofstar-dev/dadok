@@ -86,5 +86,13 @@
     });
   }
 
-  return { STOPS, getJourney, layoutTravelers, MARKER_WIDTH, MARKER_HEIGHT, MAP_PADDING };
+  // 이번 기록으로 마지막 도착지(남극, 세계 일주 완주)를 처음 넘었는지.
+  const FINISH_STEPS = STOPS[STOPS.length - 1].min;
+  function crossesFinish(before, gained) {
+    const prev = Number(before), add = Number(gained);
+    if (!Number.isFinite(prev) || !Number.isFinite(add) || add <= 0) return false;
+    return prev < FINISH_STEPS && prev + add >= FINISH_STEPS;
+  }
+
+  return { STOPS, FINISH_STEPS, crossesFinish, getJourney, layoutTravelers, MARKER_WIDTH, MARKER_HEIGHT, MAP_PADDING };
 });
