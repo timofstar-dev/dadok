@@ -245,7 +245,7 @@ function showSuccess(steps, detail, data) {
   $('successModal').classList.add('is-active');
   const before = studentTotalBefore(data);
   if (before !== null && JourneyModel.crossesFinish(before, steps) && window.Celebration) {
-    Celebration.finish({name: data.studentName, before, after: before + Number(steps)});
+    Celebration.finish({name: data.studentName, before, after: before + Number(steps), date: data.date});
   }
 }
 async function refreshAfterSave() {

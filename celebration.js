@@ -1,16 +1,17 @@
-/* 세계 일주 완주(3000걸음) 축하: 폭죽·꽃가루 캔버스 + 빵빠레 소리 + 완주 카드.
-   외부 라이브러리 없이 동작하고, 움직임 줄이기 설정이면 폭죽 없이 카드만 보여 줍니다. */
+/* 세계 일주 완주(3000걸음) 축하: 빵빠레 소리 + 종이 꽃가루 + 여권에 '완주' 도장 쾅.
+   외부 라이브러리 없이 동작하고, 움직임 줄이기 설정이면 꽃가루 없이 도장 찍힌 여권만 보여 줍니다. */
 (function (root) {
   'use strict';
-  const COLORS = ['#E8B931', '#FFD86B', '#1E5FB4', '#5AA9FF', '#FF6B8B', '#36C98E', '#B07CFF', '#FFFFFF'];
-  const CONTINENTS = ['⛩️', '🏰', '🗽', '🦜', '🦁', '🐨', '🐧'];
+  // 학교 색(파랑·남색·금색)에 도장 빨강, 초록, 흰 종이
+  const COLORS = ['#1E5FB4', '#172A57', '#E8B931', '#C8372D', '#2E9E6B', '#FFFFFF', '#E8B931', '#1E5FB4'];
+  const STAMP_MS = 1450; // 빵빠레 마지막 화음에 맞춰 도장이 쾅
   let active = null;
 
   const reduceMotion = () => Boolean(root.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const rand = (a, b) => a + Math.random() * (b - a);
   const pick = list => list[Math.floor(Math.random() * list.length)];
 
-  /* ---------- 소리: 빰빠바밤~ 빵빠레 + 폭죽 팡팡 ---------- */
+  /* ---------- 소리: 빰빠바밤~ 빵빠레, 꽃가루 팡, 도장 쾅 ---------- */
   function playFanfare() {
     const AC = root.AudioContext || root.webkitAudioContext;
     if (!AC) return () => {};
@@ -36,11 +37,17 @@
       });
     }
     function pop(start, vol) {
-      const len = Math.floor(ctx.sampleRate * 0.35), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+      const len = Math.floor(ctx.sampleRate * 0.25), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4);
       const src = ctx.createBufferSource(); src.buffer = buf;
-      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = rand(900, 2400); f.Q.value = 0.7;
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 0.8;
       const g = ctx.createGain(); g.gain.value = vol; src.connect(f); f.connect(g); g.connect(out); src.start(start);
+    }
+    function thud(start) {
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine';
+      o.frequency.setValueAtTime(140, start); o.frequency.exponentialRampToValueAtTime(45, start + 0.18);
+      g.gain.setValueAtTime(0.9, start); g.gain.exponentialRampToValueAtTime(0.0001, start + 0.25);
+      o.connect(g); g.connect(out); o.start(start); o.stop(start + 0.3);
     }
     // 솔-솔-솔-도~ 미-솔-도!!! (C장조 팡파르)
     const N = {G4: 392, C5: 523.25, E5: 659.25, G5: 783.99, C6: 1046.5};
@@ -50,102 +57,75 @@
     ];
     score.forEach(([n, s, d]) => { brass(N[n], t0 + s, d); brass(N[n] / 2, t0 + s, d, 0.45); });
     brass(N.E5, t0 + 1.45, 1.1, 0.5); brass(N.G5, t0 + 1.45, 1.1, 0.5); // 마지막 화음
-    [0, 0.45, 1.45, 1.75, 2.1, 2.6, 3.1, 3.5].forEach(s => pop(t0 + s + rand(0, 0.08), s === 1.45 ? 0.9 : 0.45));
-    const timer = setTimeout(() => { try { ctx.close(); } catch { /* 이미 닫힘 */ } }, 6000);
+    pop(t0, 0.55); pop(t0 + STAMP_MS / 1000 + 0.02, 0.5); // 꽃가루 터지는 소리
+    thud(t0 + STAMP_MS / 1000);                             // 도장 쾅
+    const timer = setTimeout(() => { try { ctx.close(); } catch { /* 이미 닫힘 */ } }, 5000);
     return () => { clearTimeout(timer); try { ctx.close(); } catch { /* 이미 닫힘 */ } };
   }
 
-  /* ---------- 캔버스: 양쪽 아래 빵빠레 꽃가루 + 하늘 폭죽 ---------- */
-  function startFireworks(canvas) {
+  /* ---------- 캔버스: 양쪽 아래에서 터지는 종이 꽃가루와 위에서 내려오는 리본 ---------- */
+  function startConfetti(canvas) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return () => {};
     const dpr = Math.min(root.devicePixelRatio || 1, 2);
     let W = 0, H = 0, raf = 0, stopped = false, last = 0;
-    const parts = [], rockets = [];
+    const papers = [], ribbons = [];
     function resize() {
       W = canvas.clientWidth; H = canvas.clientHeight;
       canvas.width = W * dpr; canvas.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     resize(); root.addEventListener('resize', resize);
 
-    function confettiCannon(fromLeft, count) {
-      const x = fromLeft ? -10 : W + 10, y = H + 10;
+    function popper(fromLeft, count) {
+      const x = fromLeft ? -10 : W + 10, y = H * 0.92;
       for (let i = 0; i < count; i++) {
-        const angle = fromLeft ? rand(-1.35, -0.75) : rand(-2.4, -1.8), speed = rand(H * 0.018, H * 0.032);
-        parts.push({kind: 'paper', x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-          w: rand(6, 11), h: rand(10, 18), rot: rand(0, 6.28), vr: rand(-0.3, 0.3), tilt: rand(0, 6.28),
-          color: pick(COLORS), life: 1, decay: rand(0.0025, 0.005), drag: 0.985, gravity: 0.32});
+        const angle = fromLeft ? rand(-1.3, -0.55) : rand(-2.6, -1.85), speed = rand(H * 0.016, H * 0.03);
+        papers.push({x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, w: rand(5, 9), h: rand(8, 14),
+          rot: rand(0, 6.28), vr: rand(-0.25, 0.25), flip: rand(0, 6.28), color: pick(COLORS), drag: 0.975, gravity: 0.28});
       }
     }
-    function burst(x, y, big) {
-      const color = pick(COLORS), alt = pick(COLORS), n = big ? 110 : 70;
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2 + rand(-0.05, 0.05), sp = rand(2, big ? 9 : 6.5);
-        parts.push({kind: 'spark', x, y, px: x, py: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-          color: i % 3 ? color : alt, life: 1, decay: rand(0.010, 0.018), drag: 0.965, gravity: 0.07, size: rand(1.6, 2.8)});
-      }
-      for (let i = 0; i < 14; i++) parts.push({kind: 'star', x, y, vx: rand(-3, 3), vy: rand(-3, 3), color: '#FFF4CC',
-        life: 1, decay: rand(0.012, 0.02), drag: 0.95, gravity: 0.03, size: rand(3, 6), rot: rand(0, 6.28)});
-    }
-    function launch(big) {
-      const x = rand(W * 0.15, W * 0.85);
-      rockets.push({x, y: H + 5, vx: rand(-1, 1), vy: -rand(H * 0.017, H * 0.022), target: rand(H * 0.12, H * 0.4), big, trail: []});
+    function rain(count) {
+      for (let i = 0; i < count; i++) papers.push({x: rand(0, W), y: rand(-H * 0.5, -10), vx: rand(-0.6, 0.6), vy: rand(1, 2.5),
+        w: rand(5, 9), h: rand(8, 13), rot: rand(0, 6.28), vr: rand(-0.15, 0.15), flip: rand(0, 6.28), color: pick(COLORS), drag: 0.99, gravity: 0.04});
+      for (let i = 0; i < 9; i++) ribbons.push({x: rand(W * 0.05, W * 0.95), y: rand(-H * 0.4, -40), vy: rand(1.6, 2.6),
+        len: rand(70, 130), phase: rand(0, 6.28), color: pick(COLORS)});
     }
 
-    const schedule = [];
-    const at = (ms, fn) => schedule.push(setTimeout(() => { if (!stopped) fn(); }, ms));
-    at(0, () => { confettiCannon(true, 140); confettiCannon(false, 140); });
-    at(450, () => burst(W * 0.5, H * 0.3, true));
-    [700, 1000, 1300, 1700, 2100, 2500, 2900, 3400, 3900, 4500, 5200].forEach((ms, i) => at(ms, () => launch(i % 3 === 0)));
-    at(1450, () => { confettiCannon(true, 90); confettiCannon(false, 90); });
-    at(3600, () => { confettiCannon(true, 70); confettiCannon(false, 70); });
-    // 위에서 천천히 내리는 꽃가루
-    at(1600, () => { for (let i = 0; i < 120; i++) parts.push({kind: 'paper', x: rand(0, W), y: rand(-H * 0.6, -10), vx: rand(-1, 1), vy: rand(1, 3),
-      w: rand(6, 10), h: rand(9, 15), rot: rand(0, 6.28), vr: rand(-0.2, 0.2), tilt: rand(0, 6.28), color: pick(COLORS), life: 1, decay: 0.002, drag: 0.99, gravity: 0.05}); });
+    const timers = [];
+    const at = (ms, fn) => timers.push(setTimeout(() => { if (!stopped) fn(); }, ms));
+    at(0, () => { popper(true, 110); popper(false, 110); });
+    at(STAMP_MS, () => { popper(true, 80); popper(false, 80); rain(90); });
 
-    function drawStar(p) {
-      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.beginPath();
-      for (let i = 0; i < 8; i++) { const r = i % 2 ? p.size * 0.35 : p.size; ctx.lineTo(Math.cos(i * Math.PI / 4) * r, Math.sin(i * Math.PI / 4) * r); }
-      ctx.closePath(); ctx.fill(); ctx.restore();
-    }
     // 화면 주사율(60·120Hz)이나 느린 기기와 상관없이 같은 속도로 움직이도록 시간 기준 계산
     function frame(now) {
       const dt = last ? Math.min(4, (now - last) / 16.667) : 1; last = now;
       ctx.clearRect(0, 0, W, H);
-      ctx.globalCompositeOperation = 'lighter';
-      for (let i = rockets.length - 1; i >= 0; i--) {
-        const r = rockets[i];
-        r.trail.push([r.x, r.y]); if (r.trail.length > 10) r.trail.shift();
-        r.x += r.vx * dt; r.y += r.vy * dt; r.vy *= Math.pow(0.985, dt);
-        ctx.strokeStyle = 'rgba(255,228,150,.8)'; ctx.lineWidth = 2; ctx.beginPath();
-        r.trail.forEach(([x, y], k) => k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
-        if (r.y <= r.target || r.vy > -2) { burst(r.x, r.y, r.big); rockets.splice(i, 1); }
+      for (let i = ribbons.length - 1; i >= 0; i--) {
+        const r = ribbons[i];
+        r.y += r.vy * dt; r.phase += 0.08 * dt;
+        if (r.y - r.len > H) { ribbons.splice(i, 1); continue; }
+        ctx.strokeStyle = r.color; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath();
+        for (let k = 0; k <= 16; k++) {
+          const t = k / 16, px = r.x + Math.sin(r.phase + t * 7) * 9, py = r.y - t * r.len;
+          if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+        }
+        ctx.stroke();
       }
-      for (let i = parts.length - 1; i >= 0; i--) {
-        const p = parts[i];
-        const drag = Math.pow(p.drag, dt);
-        p.vx *= drag; p.vy = p.vy * drag + p.gravity * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= p.decay * dt;
-        if (p.life <= 0 || p.y > H + 40) { parts.splice(i, 1); continue; }
-        if (p.kind === 'paper') continue;
-        ctx.globalAlpha = Math.min(1, p.life * 1.4); ctx.fillStyle = p.color;
-        if (p.kind === 'spark') {
-          ctx.strokeStyle = p.color; ctx.lineWidth = p.size; ctx.beginPath(); ctx.moveTo(p.px, p.py); ctx.lineTo(p.x, p.y); ctx.stroke();
-          p.px = p.x; p.py = p.y;
-        } else { p.rot += 0.1 * dt; drawStar(p); }
-      }
-      ctx.globalCompositeOperation = 'source-over';
-      for (const p of parts) {
-        if (p.kind !== 'paper') continue;
-        p.rot += p.vr * dt; p.tilt += 0.12 * dt; p.vx += Math.sin(p.tilt) * 0.08 * dt;
-        ctx.globalAlpha = Math.min(1, p.life * 2); ctx.fillStyle = p.color;
-        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.scale(1, Math.cos(p.tilt));
+      for (let i = papers.length - 1; i >= 0; i--) {
+        const p = papers[i], drag = Math.pow(p.drag, dt);
+        p.vx *= drag; p.vy = p.vy * drag + p.gravity * dt;
+        if (p.vy > 2.4) p.vy = 2.4; // 종이는 천천히 팔랑이며 떨어짐
+        p.x += (p.vx + Math.sin(p.flip) * 0.6) * dt; p.y += p.vy * dt;
+        p.rot += p.vr * dt; p.flip += 0.1 * dt;
+        if (p.y > H + 20) { papers.splice(i, 1); continue; }
+        ctx.fillStyle = p.color;
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.scale(1, Math.cos(p.flip));
         ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore();
       }
-      ctx.globalAlpha = 1;
       if (!stopped) raf = root.requestAnimationFrame(frame);
     }
     raf = root.requestAnimationFrame(frame);
-    return () => { stopped = true; root.cancelAnimationFrame(raf); schedule.forEach(clearTimeout); root.removeEventListener('resize', resize); };
+    return () => { stopped = true; root.cancelAnimationFrame(raf); timers.forEach(clearTimeout); root.removeEventListener('resize', resize); };
   }
 
   function countUp(el, from, to, ms) {
@@ -165,39 +145,71 @@
     active = null;
     stopFx(); stopSound(); document.removeEventListener('keydown', onKey, true);
     overlay.classList.add('is-leaving');
-    setTimeout(() => overlay.remove(), reduceMotion() ? 0 : 280);
+    setTimeout(() => overlay.remove(), reduceMotion() ? 0 : 220);
     returnFocus?.focus?.({preventScroll: true});
   }
 
-  /* name: 학생 이름, before: 이번 기록 전 걸음, after: 이번 기록 후 걸음 */
-  function finish({name, before = 0, after = 3000} = {}) {
+  const routeStops = () => (root.JourneyModel?.STOPS || []).map(stop => ({name: stop.name, emoji: stop.emoji}));
+  function stampDate(date) {
+    const d = date ? new Date(date) : new Date();
+    const v = Number.isNaN(d.getTime()) ? new Date() : d;
+    return `${v.getFullYear()}.${String(v.getMonth() + 1).padStart(2, '0')}.${String(v.getDate()).padStart(2, '0')}`;
+  }
+  // 고무도장 느낌: 잉크가 군데군데 빠지고 테두리가 살짝 울퉁불퉁
+  function stampSvg(date) {
+    return `<svg class="passport-stamp" viewBox="0 0 200 200" aria-hidden="true">
+      <defs>
+        <filter id="finishInk" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200" color-interpolation-filters="sRGB">
+          <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="11" result="grain"/>
+          <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -2.2 2" result="speckle"/>
+          <feComposite in="SourceGraphic" in2="speckle" operator="in" result="inked"/>
+          <feTurbulence type="turbulence" baseFrequency="0.05" numOctaves="2" seed="4" result="wobble"/>
+          <feDisplacementMap in="inked" in2="wobble" scale="3"/>
+        </filter>
+        <path id="finishArcTop" d="M30 100a70 70 0 0 1 140 0"/>
+        <path id="finishArcBottom" d="M22 100a78 78 0 0 0 156 0"/>
+      </defs>
+      <g filter="url(#finishInk)" fill="none" stroke="currentColor">
+        <circle cx="100" cy="100" r="92" stroke-width="5"/>
+        <circle cx="100" cy="100" r="82" stroke-width="2"/>
+        <path d="M34 82h132M34 130h132" stroke-width="2.5"/>
+        <g fill="currentColor" stroke="none" font-family="Jua, sans-serif" text-anchor="middle">
+          <text font-size="17" letter-spacing="3"><textPath href="#finishArcTop" startOffset="50%">다독다독 세계 일주</textPath></text>
+          <text x="100" y="121" font-size="42" letter-spacing="6">완주</text>
+          <text font-size="14" letter-spacing="1"><textPath href="#finishArcBottom" startOffset="50%" side="right">${date} 남극 도착</textPath></text>
+        </g>
+      </g>
+    </svg>`;
+  }
+
+  /* name: 학생 이름, before: 이번 기록 전 걸음, after: 이번 기록 후 걸음, date: 기록 날짜 */
+  function finish({name, before = 0, after = 3000, date} = {}) {
     close();
     const overlay = document.createElement('div');
     overlay.className = 'finish-celebration';
     overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-labelledby', 'finishTitle'); overlay.setAttribute('aria-describedby', 'finishMessage');
     overlay.innerHTML = `
-      <div class="finish-rays" aria-hidden="true"></div>
       <canvas class="finish-canvas" aria-hidden="true"></canvas>
-      <section class="finish-card">
-        <div class="finish-medal" aria-hidden="true">
-          <svg viewBox="0 0 120 150"><path d="M38 0h18l14 46H52z" fill="#1E5FB4"/><path d="M82 0H64L50 46h18z" fill="#174C91"/>
-            <circle cx="60" cy="92" r="50" fill="#E8B931"/><circle cx="60" cy="92" r="41" fill="#FFD86B" stroke="#C99A1A" stroke-width="3"/>
-            <path d="M60 62l9 19 21 3-15 14 4 21-19-10-19 10 4-21-15-14 21-3z" fill="#E8B931" stroke="#B5850F" stroke-width="2.5" stroke-linejoin="round"/></svg>
+      <section class="passport">
+        <header class="passport-head"><span>다독다독 여권</span><span>세인기독학교</span></header>
+        <div class="passport-body">
+          <p class="passport-label">탐험가</p>
+          <p class="passport-name"></p>
+          <h2 id="finishTitle" class="passport-title">세계 일주를 마쳤어요!</h2>
+          <p id="finishMessage" class="passport-msg">책을 읽으며 7개 대륙을 모두 지나 남극까지 왔어요.</p>
+          <ol class="passport-route" aria-label="지나온 대륙">${routeStops().map((stop, i) => `<li style="--i:${i}"><span aria-hidden="true">${stop.emoji}</span><small>${stop.name}</small></li>`).join('')}</ol>
+          <p class="passport-steps"><span>누적</span> <strong class="finish-count">0</strong><span>걸음</span></p>
+          ${stampSvg(stampDate(date))}
         </div>
-        <p class="finish-eyebrow">7개 대륙 모두 도착!</p>
-        <h2 id="finishTitle" class="finish-title">세계 일주 완주!</h2>
-        <p id="finishMessage" class="finish-message"></p>
-        <p class="finish-steps"><strong class="finish-count">0</strong><span>걸음</span></p>
-        <ol class="finish-stamps" aria-label="도착한 대륙 도장">${CONTINENTS.map((e, i) => `<li style="--i:${i}">${e}</li>`).join('')}</ol>
-        <button type="button" class="button finish-button">축하해요!</button>
+        <footer class="passport-foot"><button type="button" class="button is-info finish-button">확인</button></footer>
       </section>`;
-    overlay.querySelector('.finish-message').textContent = `${name ? name + ' 탐험가가' : '탐험가가'} 책을 읽으며 3,000걸음을 걸어 세계 일주를 마쳤어요. 정말 대단해요!`;
+    overlay.querySelector('.passport-name').textContent = name || '우리 탐험가';
     document.body.append(overlay);
 
-    const stopFx = reduceMotion() ? () => {} : startFireworks(overlay.querySelector('.finish-canvas'));
+    const stopFx = reduceMotion() ? () => {} : startConfetti(overlay.querySelector('.finish-canvas'));
     const stopSound = playFanfare();
-    countUp(overlay.querySelector('.finish-count'), Math.max(0, Number(before) || 0), Math.max(0, Number(after) || 0), 1600);
+    countUp(overlay.querySelector('.finish-count'), Math.max(0, Number(before) || 0), Math.max(0, Number(after) || 0), STAMP_MS - 250);
     const button = overlay.querySelector('.finish-button');
     const onKey = e => {
       if (e.key === 'Escape') { e.preventDefault(); close(); }
