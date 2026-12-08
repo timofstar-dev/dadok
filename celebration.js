@@ -156,7 +156,7 @@
     return `${v.getFullYear()}.${String(v.getMonth() + 1).padStart(2, '0')}.${String(v.getDate()).padStart(2, '0')}`;
   }
   // 고무도장 느낌: 잉크가 군데군데 빠지고 테두리가 살짝 울퉁불퉁
-  function stampSvg(date) {
+  function stampSvg(date, lap) {
     return `<svg class="passport-stamp" viewBox="0 0 200 200" aria-hidden="true">
       <defs>
         <filter id="finishInk" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200" color-interpolation-filters="sRGB">
@@ -174,7 +174,7 @@
         <circle cx="100" cy="100" r="82" stroke-width="2"/>
         <path d="M34 82h132M34 130h132" stroke-width="2.5"/>
         <g fill="currentColor" stroke="none" font-family="Jua, sans-serif" text-anchor="middle">
-          <text font-size="17" letter-spacing="3"><textPath href="#finishArcTop" startOffset="50%">다독다독 세계 일주</textPath></text>
+          <text font-size="17" letter-spacing="3"><textPath href="#finishArcTop" startOffset="50%">다독다독 세계 일주${lap > 1 ? ` ${lap}회` : ''}</textPath></text>
           <text x="100" y="121" font-size="42" letter-spacing="6">완주</text>
           <text font-size="14" letter-spacing="1"><textPath href="#finishArcBottom" startOffset="50%" side="right">${date} 남극 도착</textPath></text>
         </g>
@@ -182,9 +182,10 @@
     </svg>`;
   }
 
-  /* name: 학생 이름, before: 이번 기록 전 걸음, after: 이번 기록 후 걸음, date: 기록 날짜 */
-  function finish({name, before = 0, after = 3000, date} = {}) {
+  /* name: 학생 이름, before/after: 이번 기록 전·후 누적 걸음, date: 기록 날짜, lap: 몇 번째 완주인지 */
+  function finish({name, before = 0, after = 3000, date, lap = 1} = {}) {
     close();
+    lap = Math.max(1, Math.floor(Number(lap)) || 1);
     const overlay = document.createElement('div');
     overlay.className = 'finish-celebration';
     overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true');
@@ -196,11 +197,11 @@
         <div class="passport-body">
           <p class="passport-label">탐험가</p>
           <p class="passport-name"></p>
-          <h2 id="finishTitle" class="passport-title">세계 일주를 마쳤어요!</h2>
-          <p id="finishMessage" class="passport-msg">책을 읽으며 7개 대륙을 모두 지나 남극까지 왔어요.</p>
+          <h2 id="finishTitle" class="passport-title">${lap > 1 ? `${lap}번째 ` : ''}세계 일주를 마쳤어요!</h2>
+          <p id="finishMessage" class="passport-msg">책을 읽으며 7개 대륙을 모두 지나 남극까지 왔어요. 이제 아시아에서 ${lap + 1}번째 여행을 시작해요!</p>
           <ol class="passport-route" aria-label="지나온 대륙">${routeStops().map((stop, i) => `<li style="--i:${i}"><span aria-hidden="true">${stop.emoji}</span><small>${stop.name}</small></li>`).join('')}</ol>
           <p class="passport-steps"><span>누적</span> <strong class="finish-count">0</strong><span>걸음</span></p>
-          ${stampSvg(stampDate(date))}
+          ${stampSvg(stampDate(date), lap)}
         </div>
         <footer class="passport-foot"><button type="button" class="button is-info finish-button">확인</button></footer>
       </section>`;

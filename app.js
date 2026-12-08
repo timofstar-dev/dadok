@@ -176,9 +176,13 @@ function renderClassTable() {
   body.replaceChildren();
   students.forEach((s,index)=>{
     const row=body.insertRow();
-    [s.c,index+1,`${s.n} (${s.g}학년)`,s.steps.toLocaleString(),`${s.journey.current.emoji} ${s.journey.current.name}`,s.logs[0]?.[4] || '-',dateLabel(s.logs[0]?.[0])].forEach((value,col)=>{
+    const laps=s.journey.laps;
+    [s.c,index+1,`${s.n} (${s.g}학년)`,s.steps.toLocaleString(),`${s.journey.current.emoji} ${s.journey.current.name}${laps?` (${laps+1}번째 여행)`:''}`,s.logs[0]?.[4] || '-',dateLabel(s.logs[0]?.[0])].forEach((value,col)=>{
       const cell=row.insertCell();
-      if(col===2){const button=document.createElement('button');button.className='student-record-link';button.textContent=value;button.onclick=()=>{JourneyUI.select(s.key);showStudentProfile(s);};cell.append(button);}
+      if(col===2){
+        const button=document.createElement('button');button.className='student-record-link';button.textContent=value;button.onclick=()=>{JourneyUI.select(s.key);showStudentProfile(s);};cell.append(button);
+        if(laps){const badge=document.createElement('span');badge.className='finish-badge';badge.textContent=`★ ${laps}회 완주`;badge.title=`세계 일주 완주: ${s.finishes.map(dateLabel).join(', ')}`;cell.append(badge);}
+      }
       else cell.textContent=value;
     });
     const copy=document.createElement('button');copy.className='button is-small is-outlined is-info';copy.textContent='복사';copy.onclick=()=>copySingleStudentList(s.logs);row.insertCell().append(copy);
@@ -191,7 +195,12 @@ function showStudentProfile(student) {
   $('dName').textContent=`👋 ${student.n} 탐험가님`;
   $('dInfo').textContent=`${selectedYear}학년도 | ${student.g}학년 | ${student.c}`;
   $('dSteps').textContent=student.steps.toLocaleString();
-  $('dLoc').textContent=`${student.journey.current.emoji} ${student.journey.current.name}`;
+  const laps=student.journey.laps;
+  $('dLoc').textContent=`${student.journey.current.emoji} ${student.journey.current.name}${laps?` (${laps+1}번째 여행)`:''}`;
+  let finish=$('dFinish');
+  if(!finish){finish=document.createElement('p');finish.id='dFinish';finish.className='mt-2';$('dLoc').closest('p').after(finish);}
+  finish.hidden=!laps; finish.replaceChildren();
+  if(laps){const badge=document.createElement('span');badge.className='finish-badge';badge.style.marginLeft='0';badge.textContent=`★ 세계 일주 ${laps}회 완주`;finish.append(badge,document.createTextNode(` 완주한 날: ${student.finishes.map(dateLabel).join(', ')}`));}
   $('dRecentBook').textContent=student.logs[0]?.[4] || '-';
   $('dRecentDate').textContent=dateLabel(student.logs[0]?.[0]);
   $('dBookList').replaceChildren();
@@ -244,8 +253,9 @@ function showSuccess(steps, detail, data) {
   $('successDetail').textContent = detail || ''; $('successDetail').hidden = !detail;
   $('successModal').classList.add('is-active');
   const before = studentTotalBefore(data);
-  if (before !== null && JourneyModel.crossesFinish(before, steps) && window.Celebration) {
-    Celebration.finish({name: data.studentName, before, after: before + Number(steps), date: data.date});
+  const lap = before === null ? 0 : JourneyModel.finishedLap(before, steps);
+  if (lap && window.Celebration) {
+    Celebration.finish({name: data.studentName, before, after: before + Number(steps), date: data.date, lap});
   }
 }
 async function refreshAfterSave() {

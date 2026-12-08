@@ -18,26 +18,45 @@
   const MARKER_HEIGHT = 40;
   const MAP_PADDING = 8;
 
+  // 마지막 도착지(남극)에 닿으면 세계 일주 1회 완주, 그다음 걸음부터 아시아에서 다시 출발합니다.
+  const FINISH_STEPS = STOPS[STOPS.length - 1].min;
+
   function getJourney(value) {
     const number = typeof value === 'number' || typeof value === 'string' ? Number(value) : 0;
     const steps = Number.isFinite(number) ? Math.max(0, number) : 0;
-    const last = STOPS[STOPS.length - 1];
-    const routeSteps = Math.min(steps, last.min);
-    const visited = STOPS.filter(stop => stop.min <= routeSteps);
+    const laps = Math.floor(steps / FINISH_STEPS);
+    const lapSteps = steps - laps * FINISH_STEPS;
+    const visited = STOPS.filter(stop => stop.min <= lapSteps);
     const current = visited[visited.length - 1];
     const next = STOPS[visited.length] || null;
-    const segmentProgress = next ? (routeSteps - current.min) / (next.min - current.min) : 1;
+    const segmentProgress = next ? (lapSteps - current.min) / (next.min - current.min) : 1;
     return {
       steps,
+      laps,
+      lapSteps,
       current,
       next,
       segmentProgress,
       x: current.x + (next ? (next.x - current.x) * segmentProgress : 0),
       y: current.y + (next ? (next.y - current.y) * segmentProgress : 0),
-      remaining: next ? next.min - routeSteps : 0,
-      complete: !next,
+      remaining: next ? next.min - lapSteps : 0,
+      complete: laps > 0,
       visited
     };
+  }
+
+  // 기록({date, steps})을 날짜순으로 더해 가며 3000·6000… 걸음을 넘긴 날짜들. 같은 날은 들어온 순서대로.
+  function finishDates(records) {
+    const list = (records || []).map((r, i) => ({i, date: r.date, steps: Number(r.steps), time: new Date(r.date).getTime()}))
+      .filter(r => Number.isFinite(r.steps) && r.steps > 0 && Number.isFinite(r.time))
+      .sort((a, b) => a.time - b.time || a.i - b.i);
+    const dates = []; let total = 0;
+    for (const r of list) {
+      const before = Math.floor(total / FINISH_STEPS);
+      total += r.steps;
+      for (let lap = before + 1; lap <= Math.floor(total / FINISH_STEPS); lap++) dates.push(r.date);
+    }
+    return dates;
   }
 
   // Stable names/keys determine seats, so API ordering does not shuffle children.
@@ -86,13 +105,14 @@
     });
   }
 
-  // 이번 기록으로 마지막 도착지(남극, 세계 일주 완주)를 처음 넘었는지.
-  const FINISH_STEPS = STOPS[STOPS.length - 1].min;
-  function crossesFinish(before, gained) {
+  // 이번 기록으로 세계 일주를 한 바퀴 새로 마쳤으면 몇 번째 완주인지, 아니면 0.
+  function finishedLap(before, gained) {
     const prev = Number(before), add = Number(gained);
-    if (!Number.isFinite(prev) || !Number.isFinite(add) || add <= 0) return false;
-    return prev < FINISH_STEPS && prev + add >= FINISH_STEPS;
+    if (!Number.isFinite(prev) || !Number.isFinite(add) || add <= 0 || prev < 0) return 0;
+    const lap = Math.floor((prev + add) / FINISH_STEPS);
+    return lap > Math.floor(prev / FINISH_STEPS) ? lap : 0;
   }
+  const crossesFinish = (before, gained) => finishedLap(before, gained) > 0;
 
-  return { STOPS, FINISH_STEPS, crossesFinish, getJourney, layoutTravelers, MARKER_WIDTH, MARKER_HEIGHT, MAP_PADDING };
+  return { STOPS, FINISH_STEPS, crossesFinish, finishedLap, finishDates, getJourney, layoutTravelers, MARKER_WIDTH, MARKER_HEIGHT, MAP_PADDING };
 });
