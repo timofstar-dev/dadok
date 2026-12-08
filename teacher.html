@@ -128,5 +128,46 @@
     </div>
   </main>
   <script src="teacher.js"></script>
+<!-- 이용 영상 단추 (app-videos/guide-button.html → 각 앱 </body> 앞에 넣음, node app-videos/add-guide-button.mjs) -->
+<div id="sca-guide" data-src="teacher-guide.mp4" data-title="다독다독 퀴즈 관리 이용 영상">
+<style>
+  #sca-guide-btn{position:fixed;left:14px;bottom:14px;z-index:9990;display:flex;align-items:center;gap:7px;padding:9px 15px 9px 11px;border:0;border-radius:999px;background:#3B3D63;color:#fff;font:600 14px/1 "IBM Plex Sans KR","Noto Sans KR",system-ui,sans-serif;box-shadow:0 4px 14px rgba(30,32,60,.28);cursor:pointer;opacity:.94}
+  #sca-guide-btn:hover{opacity:1;background:#2f3155}
+  #sca-guide-btn i{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#B8913F;font-style:normal;font-size:10px;padding-left:2px;box-sizing:border-box}
+  #sca-guide-box{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(18,19,38,.82)}
+  #sca-guide-box.on{display:flex}
+  #sca-guide-box .in{width:min(1100px,100%);background:#1d1e33;border-radius:14px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.45)}
+  #sca-guide-box .top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px 10px 18px;color:#fff;font:600 15px/1.3 "IBM Plex Sans KR","Noto Sans KR",system-ui,sans-serif;border-bottom:2px solid #B8913F}
+  #sca-guide-box .top button{border:0;border-radius:8px;padding:7px 12px;background:rgba(255,255,255,.12);color:#fff;font:inherit;font-size:14px;cursor:pointer}
+  #sca-guide-box .top button:hover{background:rgba(255,255,255,.22)}
+  #sca-guide-box video{display:block;width:100%;max-height:calc(100vh - 110px);background:#000}
+  @media print{#sca-guide{display:none!important}}
+</style>
+<button id="sca-guide-btn" type="button" title="이 앱 사용법을 영상으로 봅니다"><i>▶</i>이용 영상</button>
+<div id="sca-guide-box" role="dialog" aria-modal="true" aria-label="이용 영상">
+  <div class="in">
+    <div class="top"><span></span><button type="button">닫기 ✕</button></div>
+    <video controls playsinline preload="none"></video>
+  </div>
+</div>
+<script>
+(function () {
+  var root = document.getElementById('sca-guide'), box = document.getElementById('sca-guide-box');
+  var video = box.querySelector('video');
+  box.querySelector('.top span').textContent = root.dataset.title;
+  function open() {
+    if (!video.getAttribute('src')) video.src = root.dataset.src;
+    box.classList.add('on');
+    var p = video.play(); if (p && p.catch) p.catch(function () {});
+  }
+  function close() { video.pause(); box.classList.remove('on'); }
+  document.getElementById('sca-guide-btn').addEventListener('click', open);
+  box.querySelector('.top button').addEventListener('click', close);
+  box.addEventListener('click', function (e) { if (e.target === box) close(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && box.classList.contains('on')) close(); });
+})();
+</script>
+</div>
+<!-- /이용 영상 단추 -->
 </body>
 </html>
