@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const {
-  STOPS, getJourney, layoutTravelers, MARKER_WIDTH, MARKER_HEIGHT, MAP_PADDING
+  STOPS, FINISH_STEPS, crossesFinish, finishedLap, finishDates, getJourney, layoutTravelers, MARKER_WIDTH, MARKER_HEIGHT, MAP_PADDING
 } = require('../journey-model.js');
 
 test('departure, intermediate positions and destination boundaries follow the original thresholds', () => {
@@ -24,24 +24,43 @@ test('departure, intermediate positions and destination boundaries follow the or
   assert.equal(europe.segmentProgress, 0);
   assert.equal(europe.visited.length, 2);
   assert.deepEqual([getJourney(800).x, getJourney(800).y], [440, 185]);
-  for (const stop of STOPS) {
+  // 남극(3000)에 닿는 순간은 한 바퀴 완주라 아시아로 돌아갑니다(아래 테스트). 그 전까지의 도착지.
+  for (const stop of STOPS.slice(0, -1)) {
     const arrival = getJourney(stop.min);
     assert.equal(arrival.current, stop);
     assert.deepEqual([arrival.x, arrival.y], [stop.x, stop.y]);
   }
 });
 
-test('finishing clamps position but preserves the actual accumulated steps', () => {
-  for (const steps of [3000, 3001, 4500]) {
-    const journey = getJourney(steps);
-    assert.equal(journey.steps, steps);
-    assert.equal(journey.complete, true);
-    assert.equal(journey.next, null);
-    assert.equal(journey.remaining, 0);
-    assert.equal(journey.segmentProgress, 1);
-    assert.equal(journey.visited.length, 7);
-    assert.deepEqual([journey.x, journey.y], [660, 700]);
-  }
+test('finishing at 3000 counts a lap and restarts the route from Asia', () => {
+  const almost = getJourney(2999);
+  assert.equal(almost.laps, 0);
+  assert.equal(almost.complete, false);
+  assert.equal(almost.current.name, '오세아니아');
+  assert.equal(almost.remaining, 1);
+  const finished = getJourney(3000);
+  assert.equal(finished.steps, 3000);
+  assert.equal(finished.laps, 1);
+  assert.equal(finished.lapSteps, 0);
+  assert.equal(finished.complete, true);
+  assert.equal(finished.current.name, '아시아');
+  assert.equal(finished.next.name, '유럽');
+  assert.equal(finished.remaining, 700);
+  assert.deepEqual([finished.x, finished.y], [960, 235]);
+  const second = getJourney(4700);
+  assert.equal(second.laps, 1);
+  assert.equal(second.lapSteps, 1700);
+  assert.equal(second.current.name, '남아메리카');
+  assert.equal(getJourney(6050).laps, 2);
+});
+
+test('finish dates follow the record that crossed each 3000 steps', () => {
+  assert.deepEqual(finishDates([
+    {date: '2026-05-02', steps: 1000}, {date: '2026-04-01', steps: 1500},
+    {date: '2026-06-01', steps: 600}, {date: '2026-07-01', steps: 3000}, {date: 'bad', steps: 99}
+  ]), ['2026-06-01', '2026-07-01']);
+  assert.deepEqual(finishDates([{date: '2026-04-01', steps: 6000}]), ['2026-04-01', '2026-04-01']);
+  assert.deepEqual(finishDates([]), []);
 });
 
 test('numeric strings work; missing, invalid and negative values stay at departure', () => {
@@ -129,4 +148,18 @@ test('30 nearby children occupy a compact group while all nameplates stay separa
   assert.ok(width * height <= 420 * 384 * 0.65, `group spreads over ${width}×${height}`);
   assert.ok(Math.max(...layout.map(s => Math.hypot(s.displayX - s.x, s.displayY - s.y))) < 160);
   checkBoundsAndCollisions(layout,1200,780);
+});
+
+test('celebrates only the record that first reaches the 3000-step finish', () => {
+  assert.equal(FINISH_STEPS, 3000);
+  assert.equal(crossesFinish(2999, 1), true);
+  assert.equal(crossesFinish(2990, 40), true);
+  assert.equal(crossesFinish(2998, 1), false);
+  assert.equal(crossesFinish(3000, 20), false);
+  assert.equal(crossesFinish(2999, 0), false);
+  assert.equal(crossesFinish('x', 10), false);
+  assert.equal(finishedLap(2999, 1), 1);
+  assert.equal(finishedLap(3000, 2999), 0);
+  assert.equal(finishedLap(5990, 20), 2);
+  assert.equal(finishedLap(100, 20), 0);
 });

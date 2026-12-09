@@ -25,3 +25,9 @@ body{background:var(--paper);color:var(--ink);font-family:var(--font-body)}
 
 .map-search{display:grid;grid-template-columns:auto minmax(100px,1fr) auto;align-items:center;gap:10px;padding:12px 20px;background:var(--surface-tint);border-top:1px solid var(--line)}.map-search label{font-size:12px;font-weight:700;color:var(--ink-soft)}.map-search select,.map-search button{font:inherit;font-size:13px;min-height:40px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface);color:var(--ink);padding:7px 10px;max-width:100%}.map-search select{width:100%;min-width:0}.map-search button{cursor:pointer;font-weight:700}
 @media(max-width:600px){.map-search{grid-template-columns:minmax(100px,1fr) auto;padding:10px;gap:7px}.map-search label{grid-column:1/-1}.map-search select,.map-search button{min-height:44px;font-size:12px}}
+/* 세계 일주를 마친 탐험가: 진한 금색 이름표 + 별 배지(완주 횟수) */
+.traveler.has-finished .traveler-name{background:var(--sein-gold);border:1.5px solid #9A6F00;color:var(--sein-navy);box-shadow:0 0 0 2px #fff,0 2px 4px #9A6F0055}
+.traveler-badge{position:absolute;top:-7px;right:6px;min-width:16px;height:16px;padding:0 3px;box-sizing:border-box;border-radius:8px;background:var(--sein-navy);color:var(--sein-gold);font-size:10px;line-height:16px;font-weight:800;text-align:center;box-shadow:0 0 0 1.5px #fff}
+.detail-finish{display:inline-block;margin:0 0 8px;padding:3px 10px;border-radius:999px;background:var(--sein-gold);color:var(--sein-navy);font-weight:700;font-size:13px}
+.detail-finish[hidden]{display:none}
+.finish-badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:var(--sein-gold);color:var(--sein-navy);font-size:11px;font-weight:800;white-space:nowrap;vertical-align:middle}

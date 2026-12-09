@@ -25,7 +25,8 @@ const JourneyUI = (() => {
           const records = logs.filter(r => gradeNumber(r[1]) === g && r[2] === className && r[3] === n).sort((a, b) => new Date(b[0]) - new Date(a[0]));
           const total = records.reduce((sum, r) => sum + (Number.isFinite(Number(r[7])) ? Number(r[7]) : 0), 0);
           const journey = JourneyModel.getJourney(total);
-          result.set(key, { key, g, n, c: className, logs: records, steps: journey.steps, journey, x: journey.x, y: journey.y, color: ClassTheme.colorFor(className, classOrder.length ? classOrder : classes) });
+          const finishes = JourneyModel.finishDates(records.map(r => ({date: r[0], steps: r[7]})));
+          result.set(key, { key, g, n, c: className, logs: records, steps: journey.steps, journey, finishes, x: journey.x, y: journey.y, color: ClassTheme.colorFor(className, classOrder.length ? classOrder : classes) });
         }
       }
     }
@@ -94,20 +95,32 @@ const JourneyUI = (() => {
       }
       const label = marker.querySelector('.traveler-name'); label.textContent = s.n;
       marker.style.setProperty('--class-color', s.color);
+      // 세계 일주를 마친 탐험가: 금색 이름표 + 완주 횟수 배지
+      const laps = s.journey.laps;
+      marker.classList.toggle('has-finished', laps > 0);
+      let badge = marker.querySelector('.traveler-badge');
+      if (laps > 0) {
+        if (!badge) { badge = document.createElement('span'); badge.className = 'traveler-badge'; badge.setAttribute('aria-hidden', 'true'); marker.append(badge); }
+        badge.textContent = laps > 1 ? `★${laps}` : '★';
+      } else badge?.remove();
       const dot = svg('circle', {cx:s.x,cy:s.y,r:4.5,fill:s.color,class:'route-student-dot'});
       positions.append(dot);
       marker.classList.toggle('no-travel-motion', changedGroup);
       marker.style.left = `${s.displayX / 12}%`; marker.style.top = `${s.displayY / height * 100}%`;
-      marker.title = `${s.g}학년 ${s.c} · ${s.n} · ${s.steps.toLocaleString()}걸음`;
+      marker.title = `${s.g}학년 ${s.c} · ${s.n} · ${s.steps.toLocaleString()}걸음${laps ? ` · 세계 일주 ${laps}회 완주` : ''}`;
       marker.onmouseenter = () => preview(s.key);
       marker.onmouseleave = () => updateDetail();
       marker.onfocus = () => preview(s.key);
       marker.onblur = () => updateDetail();
-      marker.setAttribute('aria-label', `${marker.title} · ${s.journey.current.name}${s.journey.next ? '에서 ' + s.journey.next.name + '(으)로 여행 중' : ' 세계 일주 완료'}`);
+      marker.setAttribute('aria-label', `${marker.title} · ${s.journey.current.name}${s.journey.next ? '에서 ' + s.journey.next.name + '(으)로 여행 중' : ''}`);
       const previous = previousSteps.get(s.key);
-      if (previous !== undefined && s.steps > previous && JourneyModel.getJourney(previous).current.min < s.journey.current.min) {
-        marker.classList.remove('just-arrived'); void marker.offsetWidth; marker.classList.add('just-arrived');
-        arrivals.push(`${s.n} 탐험가가 ${s.journey.current.name}에 도착했어요!`);
+      if (previous !== undefined && s.steps > previous) {
+        const before = JourneyModel.getJourney(previous), stopCount = JourneyModel.STOPS.length;
+        const progressed = before.laps * stopCount + before.visited.length < laps * stopCount + s.journey.visited.length;
+        if (progressed) {
+          marker.classList.remove('just-arrived'); void marker.offsetWidth; marker.classList.add('just-arrived');
+          arrivals.push(laps > before.laps ? `${s.n} 탐험가가 세계 일주를 마치고 다시 아시아에서 출발했어요!` : `${s.n} 탐험가가 ${s.journey.current.name}에 도착했어요!`);
+        }
       }
       previousSteps.set(s.key, s.steps);
       s.marker = marker;
@@ -151,14 +164,20 @@ const JourneyUI = (() => {
     const j = student.journey;
     $('detailClass').textContent = `${student.g}학년 · ${student.c}`;
     $('detailName').textContent = `${student.n} 탐험가의 여행`;
-    $('detailRoute').textContent = j.next ? `${j.current.emoji} ${j.current.name} → ${j.next.emoji} ${j.next.name}` : '🌏 일곱 대륙 여행 완료! 멋진 독서 탐험을 계속해 봐요.';
-    $('detailProgress').value = j.complete ? 100 : j.segmentProgress * 100;
-    $('detailRemaining').textContent = `${j.steps.toLocaleString()}걸음 걸었어요 · ${j.next ? j.next.name + '까지 ' + j.remaining.toLocaleString() + '걸음 남았어요!' : '세계 일주 성공!'}`;
+    $('detailRoute').textContent = `${j.laps ? `${j.laps + 1}번째 여행 · ` : ''}${j.current.emoji} ${j.current.name} → ${j.next.emoji} ${j.next.name}`;
+    $('detailProgress').value = j.segmentProgress * 100;
+    $('detailRemaining').textContent = `${j.steps.toLocaleString()}걸음 걸었어요 · ${j.next.name}까지 ${j.remaining.toLocaleString()}걸음 남았어요!`;
+    let finish = $('detailFinish');
+    if (!finish) { finish = document.createElement('p'); finish.id = 'detailFinish'; finish.className = 'detail-finish'; $('detailRoute').before(finish); }
+    finish.hidden = !j.laps;
+    finish.textContent = j.laps ? `★ 세계 일주 ${j.laps}회 완주 · ${student.finishes.map(d => {
+      const p = new Date(d); return Number.isNaN(p.getTime()) ? '' : `${p.getMonth() + 1}월 ${p.getDate()}일`;
+    }).filter(Boolean).join(', ')}` : '';
     $('journeyHighlight').setAttribute('d', route([...j.visited, {x:j.x,y:j.y}]));
     drawPosition(student);
     const stamps = $('journeyPassport'); stamps.replaceChildren();
     JourneyModel.STOPS.forEach(stop => {
-      const earned = j.steps >= stop.min; const stamp = document.createElement('div'); stamp.className = `journey-stamp${earned ? ' earned' : ''}`;
+      const earned = j.lapSteps >= stop.min; const stamp = document.createElement('div'); stamp.className = `journey-stamp${earned ? ' earned' : ''}`;
       const icon = document.createElement('span'); icon.textContent = stop.emoji; icon.setAttribute('aria-hidden','true');
       const name = document.createElement('b'); name.textContent = stop.name;
       const status = document.createElement('small'); status.textContent = earned ? (stop.min === 0 ? '여행 시작' : '도착 완료 ✓') : `${stop.min.toLocaleString()}걸음`;
