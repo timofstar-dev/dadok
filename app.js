@@ -330,7 +330,7 @@ function buildPrintSheet(quiz, data, code) {
   const list = el('ol', 'print-questions');
   quiz.questions.forEach(q => {
     const item = el('li'); const top = el('div', 'print-q');
-    top.append(el('span', 'print-q-text', q.text), el('span', 'print-answer', '답: (      )'));
+    top.append(el('span', 'print-q-text', q.text), el('span', 'print-answer', '답: (\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0)'));
     const choices = el('ul', 'print-choices');
     q.choices.forEach((c, i) => choices.append(el('li', '', `${CIRCLED[c.value - 1] || CIRCLED[i]} ${c.text}`)));
     item.append(top, choices); list.append(item);
