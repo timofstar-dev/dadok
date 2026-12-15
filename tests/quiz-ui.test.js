@@ -8,7 +8,7 @@ const root=path.join(__dirname,'..');
 const config=require('../school-config.json');
 
 const BOOK={id:'B1',title:'어린 왕자',author:'생텍쥐페리',level:4,questionCount:3};
-const QUIZ={success:true,book:{id:'B1',title:'어린 왕자',author:'생텍쥐페리',level:4},passScore:60,
+const QUIZ={success:true,book:{id:'B1',title:'어린 왕자',author:'생텍쥐페리',level:4},passScore:60,maxSteps:32,
   questions:[1,2,3].map(n=>({text:`문제 ${n}`,choices:[1,2,3,4].map(v=>({value:v,text:`보기 ${v}`}))}))};
 
 async function app(t,{books=[BOOK],quiz=QUIZ,post}) {
@@ -18,6 +18,8 @@ async function app(t,{books=[BOOK],quiz=QUIZ,post}) {
   const w=dom.window, posts=[];
   w.structuredClone=structuredClone;
   w.ResizeObserver=class {observe(){}};
+  w.print=()=>{w.printed=(w.printed||0)+1;};
+  const gets=[];
   const reply=data=>({ok:true,json:async()=>data});
   w.fetch=async(url,init)=>{
     if(init?.method==='POST'){const body=JSON.parse(init.body);posts.push(body);return reply(await post(body,posts.length));}
@@ -25,7 +27,7 @@ async function app(t,{books=[BOOK],quiz=QUIZ,post}) {
     if(url.includes('action=getStudentDB'))return reply({3:{아시아반:['가람']}});
     if(url.includes('action=getFullData'))return reply({logs:[],allRequiredBooks:{}});
     if(url.includes('action=getQuizBooks'))return reply({books});
-    if(url.includes('action=getQuiz&'))return reply(quiz);
+    if(url.includes('action=getQuiz&')){gets.push(url);return reply(quiz);}
     throw new Error(`Unexpected request ${url}`);
   };
   for(const file of ['class-theme.js','journey-model.js','journey.js','school-model.js','quiz-model.js','app.js']) {const script=w.document.createElement('script');script.textContent=fs.readFileSync(path.join(root,file),'utf8');w.document.body.append(script);}
@@ -37,7 +39,7 @@ async function app(t,{books=[BOOK],quiz=QUIZ,post}) {
   $('pagesInput').value='120';
   const type=title=>{$('bookTitleInput').value=title;$('bookTitleInput').dispatchEvent(new w.Event('input'));};
   const choose=answers=>answers.forEach((v,i)=>{w.document.querySelector(`input[name="q${i}"][value="${v}"]`).checked=true;});
-  return {w,$,posts,type,choose,
+  return {w,$,posts,gets,type,choose,solve:()=>$('quizSolveBtn').onclick(),print:()=>$('quizPrintBtn').onclick(),
     save:()=>$('readingForm').onsubmit({preventDefault(){}}),
     submitQuiz:()=>$('quizForm').onsubmit.call($('quizForm'),{preventDefault(){}})};
 }
@@ -60,6 +62,13 @@ test('a quiz book opens the quiz first; passing saves and shows the deduction',a
   assert.equal(a.posts.length,0,'nothing is saved before the quiz');
   assert.equal(a.$('quizModal').classList.contains('is-active'),true);
   assert.equal(a.$('quizTitle').textContent,'어린 왕자(생텍쥐페리)');
+  assert.equal(a.$('quizChoice').hidden,false,'first the student chooses how to take the quiz');
+  assert.equal(a.$('quizMaxSteps').textContent,'32');
+  assert.match(a.gets[0],/pages=120.*grade=3/);
+  assert.equal(a.$('quizSubmit').hidden,true);
+  a.solve();
+  assert.equal(a.$('quizChoice').hidden,true);
+  assert.equal(a.$('quizSubmit').hidden,false);
   assert.equal(a.w.document.querySelectorAll('#quizQuestions fieldset').length,3);
 
   a.choose([1,2]);
@@ -84,7 +93,7 @@ test('a quiz book opens the quiz first; passing saves and shows the deduction',a
 
 test('failing keeps the inputs, saves nothing and shows when to retry',async t=>{
   const a=await app(t,{post:()=>({success:true,passed:false,score:33,correct:1,total:3,passScore:60,retryDate:'2026-12-01'})});
-  a.type('어린 왕자');await a.save();
+  a.type('어린 왕자');await a.save();a.solve();
   a.choose([4,4,4]);await a.submitQuiz();
   assert.equal(a.$('successModal').classList.contains('is-active'),false);
   assert.match(a.$('quizStatus').textContent,/33점.*저장되지 않았어요.*2026-12-01/);
@@ -101,7 +110,7 @@ test('the server still requires the quiz when this page did not know the book',a
   assert.equal(a.posts.length,1);
   assert.equal(a.$('successModal').classList.contains('is-active'),false);
   assert.equal(a.$('quizModal').classList.contains('is-active'),true);
-  a.choose([1,1,1]);await a.submitQuiz();
+  a.solve();a.choose([1,1,1]);await a.submitQuiz();
   assert.match(a.$('successDetail').textContent,/만점/);
 });
 
@@ -117,7 +126,7 @@ test('a book without a quiz is saved as a reading log with a quiz request',async
 test('a locked retry or an already certified book is explained and cannot be resubmitted',async t=>{
   for(const [res,pattern] of [[{success:false,error:'RETRY_LOCKED',retryDate:'2026-12-01'},/2026-12-01부터/],[{success:false,error:'ALREADY_CERTIFIED'},/이미 퀴즈로 인증/]]) {
     const a=await app(t,{post:()=>res});
-    a.type('어린 왕자');await a.save();a.choose([1,1,1]);await a.submitQuiz();
+    a.type('어린 왕자');await a.save();a.solve();a.choose([1,1,1]);await a.submitQuiz();
     assert.match(a.$('quizStatus').textContent,pattern);
     assert.equal(a.$('quizSubmit').disabled,true);
   }
@@ -128,4 +137,30 @@ test('title matching ignores the author, spaces and punctuation',()=>{
   for(const title of ['어린왕자(생텍쥐페리)',' 어린 왕자 ','어린왕자!','어린왕자 (생텍쥐페리']) assert.ok(QuizModel.findQuizBook(books,title),title);
   assert.equal(QuizModel.findQuizBook(books,'어린 왕자 2'),null);
   assert.equal(QuizModel.findQuizBook(books,''),null);
+});
+
+test('printing files a paper quiz and prints a sheet without answers for the teacher to grade',async t=>{
+  const a=await app(t,{post:body=>({success:true,code:'P-0007'})});
+  a.type('어린 왕자');await a.save();
+  await a.print();
+  assert.deepEqual(a.posts[0],{grade:'3',className:'아시아반',studentName:'가람',bookTitle:'어린 왕자',pages:'120',reviewNote:a.posts[0].reviewNote,date:'2026-11-09',action:'requestPaperQuiz',bookId:'B1'});
+  assert.equal(a.w.printed,1);
+  const sheet=a.$('printSheet').textContent;
+  assert.match(sheet,/독서 퀴즈 문제지.*P-0007/);
+  assert.match(sheet,/어린 왕자\(생텍쥐페리\).*3학년 아시아반 가람.*2026-11-09.*맞은 개수 ______ \/ 3/);
+  assert.match(sheet,/문제 1.*① 보기 1.*④ 보기 4/);
+  assert.equal(a.w.document.querySelectorAll('#printSheet .print-questions > li').length,3);
+  assert.match(a.$('quizStatus').textContent,/접수번호 P-0007.*선생님이 채점하면/);
+  assert.equal(a.$('quizSolveBtn').disabled,true,'once printed the quiz is taken on paper');
+  assert.equal(a.$('bookTitleInput').value,'','the form is cleared because the teacher has it now');
+  assert.equal(a.$('successModal').classList.contains('is-active'),false,'no steps yet');
+});
+
+test('a student who cannot take the quiz is told why instead of printing',async t=>{
+  const a=await app(t,{post:()=>({success:false,error:'RETRY_LOCKED',retryDate:'2026-12-01'})});
+  a.type('어린 왕자');await a.save();
+  await a.print();
+  assert.equal(a.w.printed,undefined);
+  assert.match(a.$('quizStatus').textContent,/2026-12-01부터/);
+  assert.equal(a.$('quizPrintBtn').disabled,true);
 });

@@ -285,10 +285,11 @@ async function openQuiz(bookId, data) {
   quizLoading = true; $('submitBtn').classList.add('is-loading');
   $('saveStatus').textContent = '퀴즈를 불러오고 있어요.';
   try {
-    const quiz = await readJSON(`${API_URL}?action=getQuiz&bookId=${encodeURIComponent(bookId)}`);
+    const params = new URLSearchParams({action: 'getQuiz', bookId, pages: data.pages || '', grade: data.grade || '', reviewNote: data.reviewNote || ''});
+    const quiz = await readJSON(`${API_URL}?${params}`);
     if (!quiz?.success || !quiz.book || !Array.isArray(quiz.questions) || !quiz.questions.length) throw new Error('QUIZ_UNAVAILABLE');
-    activeQuiz = {bookId: quiz.book.id, data, count: quiz.questions.length};
-    renderQuiz(quiz);
+    activeQuiz = {bookId: quiz.book.id, data, count: quiz.questions.length, quiz};
+    showQuizChoice(quiz);
     $('saveStatus').textContent = '퀴즈를 풀면 기록이 저장돼요.';
     $('quizModal').classList.add('is-active'); $('quizTitle').focus();
   } catch {
@@ -297,9 +298,73 @@ async function openQuiz(bookId, data) {
     quizLoading = false; $('submitBtn').classList.remove('is-loading');
   }
 }
+// 먼저 받을 수 있는 걸음을 보여 주고, 화면에서 풀지 문제지로 출력할지 고르게 합니다.
+function showQuizChoice(quiz) {
+  $('quizTitle').textContent = QuizModel.bookLabel(quiz.book);
+  const max = Number(quiz.maxSteps);
+  $('quizStepsLine').hidden = !(max > 0); $('quizMaxSteps').textContent = max > 0 ? max : '';
+  $('quizChoiceRule').textContent = `${quiz.questions.length}문제 중 ${quiz.passScore || 60}점 이상이면 인증돼요. 100점이면 걸음을 모두 받고, 10점 모자랄 때마다 2걸음씩 줄어요.`;
+  $('quizChoice').hidden = false; $('quizIntro').hidden = true; $('quizForm').hidden = true; $('quizSubmit').hidden = true;
+  $('quizPrintBtn').disabled = false; $('quizSolveBtn').disabled = false;
+  $('quizStatus').textContent = ''; $('quizStatus').classList.remove('is-fail');
+  $('quizClose').textContent = '닫기';
+}
+$('quizSolveBtn').onclick = () => {
+  if (!activeQuiz) return;
+  renderQuiz(activeQuiz.quiz);
+  $('quizChoice').hidden = true; $('quizIntro').hidden = false; $('quizForm').hidden = false; $('quizSubmit').hidden = false;
+  $('quizQuestions').querySelector('input')?.focus();
+};
+const CIRCLED = ['①', '②', '③', '④'];
+function buildPrintSheet(quiz, data, code) {
+  const sheet = $('printSheet'); sheet.replaceChildren();
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  const head = el('header', 'print-head');
+  const crest = el('img'); crest.src = 'images/sca-emblem.png'; crest.alt = '';
+  const titles = el('div'); titles.append(el('p', 'print-school', '세인기독학교 · 다독다독 세계여행'), el('h1', '', '독서 퀴즈 문제지'));
+  head.append(crest, titles, el('p', 'print-code', code));
+  const info = el('table', 'print-info');
+  [['책', QuizModel.bookLabel(quiz.book)], ['학년·반·이름', `${data.grade}학년 ${data.className} ${data.studentName}`], ['읽은 날짜', data.date || ''],
+    ['선생님 채점', `맞은 개수 ______ / ${quiz.questions.length}`]].forEach(([k, v]) => { const row = info.insertRow(); row.insertCell().textContent = k; row.insertCell().textContent = v; });
+  const guide = el('p', 'print-guide', `알맞은 답의 번호를 ( ) 안에 쓰세요. ${quiz.passScore || 60}점 이상이면 인증돼요. 다 풀면 선생님께 내 주세요.`);
+  const list = el('ol', 'print-questions');
+  quiz.questions.forEach(q => {
+    const item = el('li'); const top = el('div', 'print-q');
+    top.append(el('span', 'print-q-text', q.text), el('span', 'print-answer', '답: (\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0)'));
+    const choices = el('ul', 'print-choices');
+    q.choices.forEach((c, i) => choices.append(el('li', '', `${CIRCLED[c.value - 1] || CIRCLED[i]} ${c.text}`)));
+    item.append(top, choices); list.append(item);
+  });
+  sheet.append(head, info, guide, list);
+}
+$('quizPrintBtn').onclick = async () => {
+  if (!activeQuiz || quizSubmitting) return;
+  const quiz = activeQuiz;
+  quizSubmitting = true; $('quizPrintBtn').classList.add('is-loading'); $('quizSolveBtn').disabled = true;
+  $('quizStatus').textContent = '문제지를 준비하고 있어요.'; $('quizStatus').classList.remove('is-fail');
+  let res;
+  try {
+    const response = await fetch(API_URL, {method: 'POST', body: JSON.stringify({...quiz.data, action: 'requestPaperQuiz', bookId: quiz.bookId}), signal: AbortSignal.timeout(30000)});
+    if (!response.ok) throw new Error('NETWORK');
+    res = await response.json();
+  } catch { res = null; }
+  finally { quizSubmitting = false; $('quizPrintBtn').classList.remove('is-loading'); $('quizSolveBtn').disabled = false; }
+  if (!res?.success) {
+    $('quizStatus').textContent = res ? QuizModel.errorMessage(res) : '문제지를 준비하지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+    $('quizStatus').classList.add('is-fail');
+    if (['ALREADY_CERTIFIED', 'RETRY_LOCKED', 'QUIZ_NOT_FOUND'].includes(res?.error)) { $('quizPrintBtn').disabled = true; $('quizSolveBtn').disabled = true; }
+    return;
+  }
+  buildPrintSheet(quiz.quiz, quiz.data, res.code);
+  window.print();
+  $('quizStatus').textContent = `문제지를 출력했어요. 접수번호 ${res.code} · 다 풀면 선생님께 내 주세요. 선생님이 채점하면 걸음이 기록돼요.`;
+  $('quizPrintBtn').textContent = '🖨️ 다시 출력하기'; $('quizSolveBtn').disabled = true;
+  clearAfterSave();
+  $('saveStatus').textContent = `문제지(${res.code})를 출력했어요. 선생님이 채점하면 걸음이 기록돼요.`;
+};
 function closeQuiz() {
   if (quizSubmitting) return;
-  $('quizModal').classList.remove('is-active'); activeQuiz = null; $('submitBtn').focus();
+  $('quizModal').classList.remove('is-active'); activeQuiz = null; $('quizChoice').hidden = true; $('quizIntro').hidden = false; $('quizForm').hidden = false; $('quizSubmit').hidden = false; $('quizPrintBtn').textContent = '🖨️ 문제지 출력하기'; $('submitBtn').focus();
 }
 $('quizForm').onsubmit = async function(e) {
   e.preventDefault(); if (!activeQuiz || quizSubmitting) return;

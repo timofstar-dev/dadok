@@ -185,6 +185,15 @@
         <button type="button" class="delete" aria-label="퀴즈 닫기" onclick="closeQuiz()"></button>
       </header>
       <section class="modal-card-body">
+        <div id="quizChoice" class="quiz-choice-panel" hidden>
+          <p class="quiz-steps" id="quizStepsLine">이 책은 퀴즈를 통과하면 최대 <strong id="quizMaxSteps">0</strong>걸음을 받을 수 있어요!</p>
+          <p class="quiz-choice-rule" id="quizChoiceRule"></p>
+          <div class="quiz-choice-buttons">
+            <button type="button" id="quizSolveBtn" class="button is-info is-medium">지금 문제 풀기</button>
+            <button type="button" id="quizPrintBtn" class="button is-medium">🖨️ 문제지 출력하기</button>
+          </div>
+          <p class="quiz-print-note">문제지로 풀면 다 푼 뒤 선생님께 내 주세요. 선생님이 채점하면 걸음이 기록돼요.</p>
+        </div>
         <p id="quizIntro" class="quiz-intro"></p>
         <form id="quizForm" novalidate><ol id="quizQuestions" class="quiz-questions"></ol></form>
         <p id="quizStatus" class="quiz-status" role="status" aria-live="polite"></p>
@@ -195,6 +204,8 @@
       </footer>
     </div>
   </div>
+
+  <section id="printSheet" class="print-sheet" aria-hidden="true"></section>
 
   <script src="book-catalog.js"></script>
   <script src="book-helper.js"></script>
