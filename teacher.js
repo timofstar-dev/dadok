@@ -16,6 +16,10 @@ const MESSAGES = {
   NO_VALID_QUESTIONS: '올바른 문제가 없어서 승인할 수 없어요.',
   QUIZ_NOT_FOUND: '퀴즈를 찾지 못했어요. 목록을 새로 불러왔으니 다시 열어 주세요.',
   REQUEST_NOT_FOUND: '이미 처리된 요청이에요.',
+  PAPER_NOT_FOUND: '이 접수번호를 찾지 못했어요. 새로고침해 주세요.',
+  PAPER_ALREADY_DONE: '이미 채점했거나 취소한 문제지예요.',
+  INVALID_CORRECT: '맞은 개수를 다시 확인해 주세요.',
+  ALREADY_CERTIFIED: '이 학생은 이미 화면 퀴즈로 이 책을 인증했어요. 이 문제지는 취소해 주세요.',
   PHOTO_TYPE: '사진(JPG·PNG) 파일만 올릴 수 있어요.',
   PHOTO_TOO_BIG: '사진 한 장이 너무 커요. 다시 찍어서 올려 주세요.',
   TOO_MANY_PHOTOS: '책 한 권에는 사진을 60장까지 올릴 수 있어요.',
@@ -28,7 +32,7 @@ const MESSAGES = {
   AI_BAD_OUTPUT: 'AI가 쓸 수 있는 문제를 만들지 못했어요. 사진이 잘 보이는지 확인하고 다시 시도해 주세요.',
 };
 const PHOTO_MAX_SIDE = 1600, PHOTO_QUALITY = 0.82;
-let password = '', overview = {books: [], requests: []}, editing = null, dirty = false, busy = false;
+let password = '', overview = {books: [], requests: [], paper: []}, editing = null, dirty = false, busy = false;
 
 function errorMessage(res) {
   if (res?.error === 'INVALID_QUESTION') return `${res.number}번 문제를 확인해 주세요. 문제, 보기 2개 이상, 정답이 모두 있어야 하고 정답 보기는 비어 있으면 안 돼요.`;
@@ -55,7 +59,7 @@ function badge(status) { return el('span', `status-badge ${STATUSES[status] || '
 async function loadOverview() {
   const res = await call('teacherOverview');
   if (!res?.success) throw Object.assign(new Error('REJECTED'), {res});
-  overview = {books: res.books || [], requests: res.requests || []};
+  overview = {books: res.books || [], requests: res.requests || [], paper: res.paper || []};
   renderList();
 }
 
@@ -135,6 +139,56 @@ function renderList() {
     actions.append(make, done);
   });
   if (!body.rows.length) { const cell = body.insertRow().insertCell(); cell.colSpan = 4; cell.className = 'empty-note'; cell.textContent = '열려 있는 출제 요청이 없어요.'; }
+  renderPaper();
+}
+// 종이 퀴즈: 학생이 출력한 문제지를 채점해 맞은 개수를 넣습니다.
+function renderPaper() {
+  const body = $('paperList'), list = overview.paper || [];
+  body.replaceChildren();
+  $('paperCount').textContent = list.length ? String(list.length) : '';
+  list.forEach(p => {
+    const row = body.insertRow();
+    row.insertCell().append(el('strong', '', p.code));
+    row.insertCell().textContent = `${p.grade} ${p.className} ${p.studentName}`;
+    row.insertCell().textContent = p.bookTitle;
+    row.insertCell().textContent = p.readDate;
+    const scoreCell = row.insertCell(), wrap = el('label', 'paper-score');
+    const input = el('input', 'input is-small'); input.type = 'number'; input.min = '0'; input.max = String(p.total || 10); input.inputMode = 'numeric';
+    input.setAttribute('aria-label', `${p.code} ${p.studentName} 맞은 개수`);
+    wrap.append(input, el('span', '', `/ ${p.total || '?'}`)); scoreCell.append(wrap);
+    const actions = row.insertCell(); actions.className = 'request-actions';
+    const gradeBtn = el('button', 'button is-small is-success', '채점'); gradeBtn.type = 'button';
+    gradeBtn.onclick = () => gradePaper(p, input.value.trim());
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); gradePaper(p, input.value.trim()); } });
+    const cancel = el('button', 'button is-small is-light', '취소'); cancel.type = 'button';
+    cancel.onclick = () => cancelPaper(p);
+    actions.append(gradeBtn, cancel);
+  });
+  if (!body.rows.length) { const cell = body.insertRow().insertCell(); cell.colSpan = 6; cell.className = 'empty-note'; cell.textContent = '채점할 종이 퀴즈가 없어요.'; }
+}
+async function gradePaper(p, value) {
+  if (busy) return;
+  if (!/^\d+$/.test(value) || Number(value) > (p.total || 99)) { $('globalStatus').textContent = `${p.code}: 맞은 개수를 0~${p.total}의 숫자로 넣어 주세요.`; return; }
+  setBusy(true);
+  try {
+    const res = await call('teacherGradePaper', {code: p.code, correct: Number(value)});
+    if (!res?.success) { $('globalStatus').textContent = `${p.code}: ${errorMessage(res)}`; return; }
+    await loadOverview();
+    $('globalStatus').textContent = res.passed
+      ? `${p.code} ${p.studentName}: ${res.score}점 통과! ${res.steps}걸음을 기록했어요.`
+      : `${p.code} ${p.studentName}: ${res.score}점이라 통과하지 못했어요. ${res.retryDate}부터 다시 도전할 수 있어요.`;
+  } catch { $('globalStatus').textContent = '채점 결과를 확인하지 못했어요. 새로고침해서 목록을 확인해 주세요.'; }
+  finally { setBusy(false); }
+}
+async function cancelPaper(p) {
+  if (busy || !confirm(`${p.code} ${p.studentName} 학생의 종이 퀴즈를 취소할까요? 걸음은 기록되지 않아요.`)) return;
+  setBusy(true);
+  try {
+    const res = await call('teacherCancelPaper', {code: p.code});
+    await loadOverview();
+    $('globalStatus').textContent = res?.success ? `${p.code} 종이 퀴즈를 취소했어요.` : `${p.code}: ${errorMessage(res)}`;
+  } catch { $('globalStatus').textContent = '취소 결과를 확인하지 못했어요. 새로고침해 주세요.'; }
+  finally { setBusy(false); }
 }
 $('statusFilter').onchange = renderList;
 

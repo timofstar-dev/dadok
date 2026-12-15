@@ -41,7 +41,20 @@
       <p id="globalStatus" class="teacher-status" role="status" aria-live="polite"></p>
 
       <section id="listView" aria-labelledby="quizHeading">
-        <div class="section-head">
+        <section id="paperSection" class="paper-section" aria-labelledby="paperHeading">
+          <div class="section-head">
+            <h2 id="paperHeading">종이 퀴즈 채점 <span id="paperCount" class="paper-count"></span></h2>
+            <span class="teacher-help">학생이 출력한 문제지예요. 문제지 오른쪽 위 접수번호를 찾아 맞은 개수를 넣으면, 60점 이상일 때 걸음이 기록돼요.</span>
+          </div>
+          <div class="table-container">
+            <table class="table is-fullwidth request-table paper-table" aria-labelledby="paperHeading">
+              <thead><tr><th>접수번호</th><th>학생</th><th>책</th><th>읽은 날짜</th><th>맞은 개수</th><th><span class="is-sr-only">작업</span></th></tr></thead>
+              <tbody id="paperList"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <div class="section-head mt-5">
           <h2 id="quizHeading">퀴즈 목록</h2>
           <div class="section-tools">
             <label for="statusFilter" class="is-sr-only">상태로 거르기</label>

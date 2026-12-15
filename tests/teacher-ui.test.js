@@ -210,3 +210,37 @@ test('batch stops early when the AI key is missing',async t=>{
   assert.equal(p.calls.filter(c=>!c.action).length,1);
   assert.match(p.$('batchResults').textContent,/GEMINI_API_KEY.*나 — 멈춤/s);
 });
+
+test('teachers grade printed paper quizzes by the number of right answers',async t=>{
+  let graded=false;
+  const paper=[{code:'P-0007',grade:'3학년',className:'아시아반',studentName:'가람',bookTitle:'어린 왕자',readDate:'2026-12-15',pages:120,total:10}];
+  const p=await page(t,body=>{
+    if(body.action==='teacherGradePaper'){graded=true;return {success:true,passed:true,score:80,steps:36,studentName:'가람',code:'P-0007'};}
+    return {success:true,books:[],requests:[],paper:graded?[]:paper};
+  });
+  await p.login('teacher-pass');
+  assert.equal(p.$('paperCount').textContent,'1');
+  assert.match(p.$('paperList').textContent,/P-0007.*3학년 아시아반 가람.*어린 왕자.*2026-12-15/);
+  const input=p.$('paperList').querySelector('input');
+  const [gradeBtn]=p.$('paperList').querySelectorAll('button');
+  input.value='11';await gradeBtn.onclick();
+  assert.equal(p.calls.some(c=>c.action==='teacherGradePaper'),false,'more than the quiz length is refused before sending');
+  assert.match(p.$('globalStatus').textContent,/0~10/);
+  input.value='8';await gradeBtn.onclick();
+  assert.deepEqual(p.calls.find(c=>c.action==='teacherGradePaper'),{action:'teacherGradePaper',password:'teacher-pass',code:'P-0007',correct:8});
+  assert.match(p.$('globalStatus').textContent,/P-0007 가람: 80점 통과! 36걸음/);
+  assert.match(p.$('paperList').textContent,/채점할 종이 퀴즈가 없어요/);
+  assert.equal(p.$('paperCount').textContent,'');
+});
+
+test('a paper quiz can be cancelled and a failing grade says when to retry',async t=>{
+  const paper=[{code:'P-0008',grade:'4학년',className:'아시아반',studentName:'누리',bookTitle:'어린 왕자',readDate:'',pages:0,total:10}];
+  const p=await page(t,body=>body.action==='teacherGradePaper'?{success:true,passed:false,score:40,retryDate:'2026-12-22'}:body.action==='teacherCancelPaper'?{success:true}:{success:true,books:[],requests:[],paper});
+  await p.login('teacher-pass');
+  const input=p.$('paperList').querySelector('input');
+  input.value='4';await p.$('paperList').querySelector('button').onclick();
+  assert.match(p.$('globalStatus').textContent,/40점.*2026-12-22부터/);
+  await p.$('paperList').querySelectorAll('button')[1].onclick();
+  assert.equal(p.calls.at(-2).action,'teacherCancelPaper');
+  assert.match(p.$('globalStatus').textContent,/P-0008 종이 퀴즈를 취소했어요/);
+});
