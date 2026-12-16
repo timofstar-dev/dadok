@@ -13,8 +13,8 @@ async function page(t,server) {
   t.after(()=>dom.window.close());
   const w=dom.window, calls=[];
   w.confirm=()=>true;
-  w.fetch=async(url,init)=>{const body=JSON.parse(init.body);calls.push(body);return {ok:true,json:async()=>server(body,calls)};};
-  const script=w.document.createElement('script');script.textContent=fs.readFileSync(path.join(root,'teacher.js'),'utf8');w.document.body.append(script);
+  w.fetch=async(url,init)=>{const body=init?.body?JSON.parse(init.body):{action:new URL(url).searchParams.get('action'),method:'GET'};calls.push(body);return {ok:true,json:async()=>server(body,calls)};};
+  for(const file of ['school-model.js','quiz-model.js','quiz-export.js','quiz-import.js','teacher.js']){const script=w.document.createElement('script');script.textContent=fs.readFileSync(path.join(root,file),'utf8');w.document.body.append(script);}
   const $=id=>w.document.getElementById(id);
   const flush=()=>new Promise(r=>setTimeout(r,0));
   return {w,$,calls,flush,
@@ -243,4 +243,70 @@ test('a paper quiz can be cancelled and a failing grade says when to retry',asyn
   await p.$('paperList').querySelectorAll('button')[1].onclick();
   assert.equal(p.calls.at(-2).action,'teacherCancelPaper');
   assert.match(p.$('globalStatus').textContent,/P-0008 종이 퀴즈를 취소했어요/);
+});
+
+test('teachers can download the book list and the quiz questions as sheets',async t=>{
+  const downloads=[];
+  const p=await page(t,body=>{
+    if(body.action==='getFullData') return {logs:[['2026-10-01','3','아시아반','가람','만복이네 떡집(김리리)',80,'',20]],allRequiredBooksByYear:{}};
+    return {success:true,books:[book('Q006','승인')],requests:[{title:'만복이네 떡집(김리리)',count:1,latest:'3학년 아시아반 가람',status:'요청'}]};
+  });
+  p.w.URL.createObjectURL=blob=>{downloads.push(blob);return 'blob:x';};
+  p.w.URL.revokeObjectURL=()=>{};
+  p.w.HTMLAnchorElement.prototype.click=function(){downloads[downloads.length-1].name=this.download;};
+  await p.login('teacher-pass');
+  await p.click('exportBooksBtn');
+  assert.match(downloads[0].name,/^다독다독_책리스트_\d{8}\.csv$/);
+  const books=await downloads[0].text();
+  assert.match(books,/^\uFEFF?책 제목,지은이,도서ID,퀴즈 상태/);
+  assert.match(books,/만복이네 떡집,김리리,,없음,0,,1,1,3,80,2026-10-01,1,/);
+  assert.doesNotMatch(books,/가람/,'student names stay out of the file');
+  assert.match(p.$('exportStatus').textContent,/책 2권.*퀴즈가 없는 책은 1권/);
+  await p.click('exportQuestionsBtn');
+  const questions=await downloads[1].text();
+  assert.match(downloads[1].name,/^다독다독_퀴즈문제_\d{8}\.csv$/);
+  assert.match(questions,/Q006,책 Q006,지은이,4,승인,1,질문,가,나,다,,2/);
+  assert.ok(p.calls.every(c=>!/^teacher(Save|Set|Close)/.test(c.action||'')),'downloads write nothing');
+});
+
+test('teachers upload a question sheet as 검토중 and bulk approve only what the AI check passes',async t=>{
+  const books=[book('Q001','승인',{title:'어린 왕자'}),book('Q002','검토중',{title:'만복이네 떡집'}),book('Q003','검토중',{title:'샬롯의 거미줄'})];
+  let next=10;
+  const p=await page(t,body=>{
+    if(body.action==='teacherOverview') return {success:true,books:JSON.parse(JSON.stringify(books)),requests:[]};
+    if(body.action==='teacherSaveQuiz'){let b=books.find(x=>x.id===body.book.id);if(!b){b={id:`Q0${next++}`,status:'검토중'};books.push(b);}Object.assign(b,body.book,{id:b.id,questions:body.questions});return {success:true,id:b.id};}
+    if(body.action==='teacherSetStatus'){books.find(x=>x.id===body.bookId).status=body.status;return {success:true};}
+    return {success:true};
+  });
+  const realFetch=p.w.fetch;
+  p.w.fetch=async(url,init)=>{
+    if(url!=='/api/quiz/verify') return realFetch(url,init);
+    const body=JSON.parse(init.body);p.calls.push({action:'verify',title:body.title});
+    const bad=body.title==='샬롯의 거미줄';
+    return {ok:true,status:200,json:async()=>({success:true,familiarity:'high',results:body.questions.map((q,i)=>({number:i+1,verdict:bad?'wrong':'ok',reason:bad?'책과 달라요':''}))})};
+  };
+  await p.login('teacher-pass');
+  assert.equal(p.$('importPanel').hidden,true);
+  const csv='도서ID,책 제목,지은이,단계,상태,번호,문제,보기1,보기2,보기3,보기4,정답\n,새 책,누군가,3,승인,1,새 질문,가,나,다,라,2\nQ001,어린 왕자,지은이,4,,1,바꾸면 안 됨,가,나,다,라,1\n,틀린 책,,3,,1,문제,가,나,다,라,9\n';
+  const file=new p.w.File([csv],'문제.csv',{type:'text/csv'});
+  if(!file.arrayBuffer) file.arrayBuffer=async()=>new TextEncoder().encode(csv).buffer;
+  Object.defineProperty(p.$('importInput'),'files',{value:[file],configurable:true});
+  await p.$('importInput').onchange();
+  assert.equal(p.$('importPanel').hidden,false);
+  assert.match(p.$('importSummary').textContent,/새로 저장 1 · 검토중으로 바꿈 0 · 건너뜀 1 · 고칠 곳 있음 1/);
+  assert.match(p.$('importList').textContent,/4번째 줄: 정답은 1~4/);
+  await p.click('importRunBtn');
+  const added=books.find(b=>b.title==='새 책');
+  assert.equal(added.status,'검토중','the file says 승인 but uploads are always 검토중');
+  assert.match(added.memo,/\[AI 사실 확인 .*\] 문제 없음/);
+  assert.equal(books[0].questions[0].text,'질문','approved quiz untouched');
+  assert.match(p.$('importStatus').textContent,/검토중으로 저장 1권/);
+  await p.click('approveOpenBtn');
+  assert.equal(p.$('approvePanel').hidden,false);
+  p.$('approveAll').checked=true;p.$('approveAll').onchange();
+  await p.click('approveRunBtn');
+  const status=Object.fromEntries(books.map(b=>[b.title,b.status]));
+  assert.deepEqual(status,{'어린 왕자':'승인','만복이네 떡집':'승인','샬롯의 거미줄':'검토중','새 책':'승인'});
+  assert.match(books[2].memo,/확인 필요 1번: 틀렸을 수 있음: 책과 달라요/);
+  assert.match(p.$('approveStatus').textContent,/승인 2권 · 승인 안 함 1권/);
 });

@@ -78,14 +78,14 @@ export function cleanDraft(raw, random = Math.random) {
   return {...base, questions};
 }
 
-export async function askGemini({book, apiKey, model, fetchImpl}) {
+export async function askGemini({book, apiKey, model, fetchImpl, prompt = buildPrompt(book), schema = SCHEMA, temperature = 0.4}) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'x-goog-api-key': apiKey},
     body: JSON.stringify({
-      contents: [{role: 'user', parts: [{text: buildPrompt(book)}]}],
-      generationConfig: {temperature: 0.4, responseMimeType: 'application/json', responseSchema: SCHEMA},
+      contents: [{role: 'user', parts: [{text: prompt}]}],
+      generationConfig: {temperature, responseMimeType: 'application/json', responseSchema: schema},
     }),
   });
   if (!response.ok) {
@@ -108,17 +108,18 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // 무료 한도(429)는 모델마다 따로 세고 기본 모델의 하루 한도가 훨씬 적어서,
 // 기본 모델에서 한도에 걸리면 같은 모델을 다시 두드리지 않고 가벼운 모델로 바로 넘어갑니다.
 // 가벼운 모델까지 한도에 걸리거나 키가 틀린 경우는 다시 해도 같아서 바로 돌려줍니다.
-export async function askWithRetry({book, apiKey, model, fallback = FALLBACK_MODEL, fetchImpl, delays = [2000, 5000]}) {
+// ...ask(프롬프트·스키마·온도)는 AI 사실 확인(quiz-verify.js)이 같은 재시도를 쓰려고 넘깁니다.
+export async function askWithRetry({book, apiKey, model, fallback = FALLBACK_MODEL, fetchImpl, delays = [2000, 5000], ...ask}) {
   const plan = [model, ...delays.map(() => model), ...(fallback && fallback !== model ? [fallback] : [])];
   let lastError;
   for (const [i, m] of plan.entries()) {
     if (i > 0) await wait(delays[i - 1] ?? 1000);
-    try { return {raw: await askGemini({book, apiKey, model: m, fetchImpl}), model: m}; }
+    try { return {raw: await askGemini({book, apiKey, model: m, fetchImpl, ...ask}), model: m}; }
     catch (error) {
       lastError = error;
       if (error?.code === 'AI_RATE_LIMIT' && fallback && m !== fallback) {
         // 남은 기본 모델 재시도는 건너뛰고 가벼운 모델로 한 번만 해 봅니다.
-        return {raw: await askGemini({book, apiKey, model: fallback, fetchImpl}), model: fallback};
+        return {raw: await askGemini({book, apiKey, model: fallback, fetchImpl, ...ask}), model: fallback};
       }
       if (error?.code !== 'AI_BUSY') throw error;
     }

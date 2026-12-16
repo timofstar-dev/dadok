@@ -408,7 +408,7 @@ const BATCH_MESSAGES = {
   AI_NOT_CONFIGURED: 'AI 키가 아직 없어요. Cloudflare Pages(sca-dadok) > 설정 > 변수 및 비밀에 GEMINI_API_KEY를 넣어 주세요.',
   SERVER_UNREACHABLE: '퀴즈 서버(Apps Script)에 연결하지 못했어요.',
   FORBIDDEN: '이 화면에서만 쓸 수 있어요.',
-  NOT_DEPLOYED: '일괄 만들기 서버가 아직 배포되지 않았어요.',
+  NOT_DEPLOYED: 'AI 서버(Cloudflare 함수)가 아직 배포되지 않았어요.',
   NETWORK: '연결이 끊겼어요.',
 };
 const STOP_ERRORS = new Set(['WRONG_PASSWORD', 'TOO_MANY_ATTEMPTS', 'TEACHER_NOT_CONFIGURED', 'AI_NOT_CONFIGURED', 'AI_BAD_KEY', 'AI_RATE_LIMIT', 'FORBIDDEN', 'NOT_DEPLOYED']);
@@ -552,3 +552,278 @@ $('batchOpenBtn').onclick = () => {
 };
 $('batchCloseBtn').onclick = () => { if (!busy) $('batchPanel').hidden = true; };
 $('batchRunBtn').onclick = runBatch;
+
+// ── 시트로 내려받기 ─────────────────────────────
+// 책 리스트: 퀴즈 도서 + 출제 요청 + 학생 독서 기록(전체 학년도) + 필독서를 책 제목으로 묶습니다.
+// 퀴즈 문제: 한 줄이 한 문제(도서ID·책 제목·지은이·단계·상태·번호·문제·보기1~4·정답).
+// 서버에는 아무것도 쓰지 않습니다. 독서 기록은 학생 화면과 같은 getFullData를 읽습니다.
+function downloadCSV(name, text) {
+  const url = URL.createObjectURL(new Blob([text], {type: 'text/csv;charset=utf-8'}));
+  const link = Object.assign(document.createElement('a'), {href: url, download: name});
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function readFullData() {
+  const response = await fetch(`${TEACHER_API_URL}?action=getFullData`, {signal: AbortSignal.timeout(30000)});
+  if (!response.ok) throw new Error('NETWORK');
+  const res = await response.json();
+  if (!Array.isArray(res?.logs)) throw new Error('INVALID_LOGS');
+  return {logs: res.logs, requiredBooksByYear: res.allRequiredBooksByYear || (res.allRequiredBooks ? {[res.requiredBooksYear || '']: res.allRequiredBooks} : {})};
+}
+$('exportBooksBtn').onclick = async () => {
+  if (busy) return;
+  setBusy(true); $('exportStatus').textContent = '독서 기록을 모으고 있어요.';
+  try {
+    await loadOverview();
+    let full = {logs: [], requiredBooksByYear: {}}, partial = false;
+    try { full = await readFullData(); } catch { partial = true; }
+    const rows = QuizExport.bookRows({books: overview.books, requests: overview.requests, ...full});
+    downloadCSV(`다독다독_책리스트_${QuizExport.stamp()}.csv`, QuizExport.toCSV(QuizExport.BOOK_COLUMNS, rows));
+    const noQuiz = rows.filter(r => r[3] === '없음').length;
+    $('exportStatus').textContent = partial
+      ? `학생 독서 기록을 읽지 못해서, 퀴즈 도서와 출제 요청 ${rows.length}권만 내려받았어요.`
+      : `책 ${rows.length}권을 내려받았어요. 그중 퀴즈가 없는 책은 ${noQuiz}권이에요.`;
+  } catch (error) {
+    $('exportStatus').textContent = error.res ? errorMessage(error.res) : '목록을 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+  } finally { setBusy(false); }
+};
+$('exportQuestionsBtn').onclick = async () => {
+  if (busy) return;
+  setBusy(true); $('exportStatus').textContent = '퀴즈 문제를 모으고 있어요.';
+  try {
+    await loadOverview();
+    const rows = QuizExport.questionRows(overview.books);
+    downloadCSV(`다독다독_퀴즈문제_${QuizExport.stamp()}.csv`, QuizExport.toCSV(QuizExport.QUESTION_COLUMNS, rows));
+    $('exportStatus').textContent = `퀴즈 ${overview.books.length}권, 문제 ${rows.length}개를 내려받았어요.`;
+  } catch (error) {
+    $('exportStatus').textContent = error.res ? errorMessage(error.res) : '목록을 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+  } finally { setBusy(false); }
+};
+
+// ── AI 사실 확인 (더블 체크) ─────────────────────────────
+// Cloudflare 함수(/api/quiz/verify)가 비밀번호를 Apps Script로 확인한 뒤, 문제마다 책 내용과 맞는지 Gemini에게 다시 묻습니다.
+// 결과는 메모의 '확인 필요 N번: 이유' 줄로 남기므로, 편집 화면의 '확인했어요'와 'AI 확인 필요' 거르기를 그대로 씁니다.
+const VERIFY_URL = '/api/quiz/verify';
+const CHECK_HEAD = /^\[AI 사실 확인 /;
+const UPLOAD_HEAD = /^\[시트 업로드 /;
+const UNKNOWN_LINE = '전체 확인 필요: AI가 이 책 내용을 몰라 사실 확인을 못 했어요.';
+const todayText = () => new Date().toLocaleDateString('ko-KR', {timeZone: 'Asia/Seoul'});
+const bookPayload = (book, memo) => ({id: book.id || '', title: book.title, author: book.author || '', level: String(book.level ?? ''), memo});
+const plainQuestions = list => (list || []).map(({text, choices, answer}) => ({text, choices: [0, 1, 2, 3].map(k => choices?.[k] || ''), answer}));
+
+async function verifyOnce(book, questions) {
+  const response = await fetch(VERIFY_URL, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password, title: book.title, author: book.author || '', level: String(book.level ?? ''), questions: plainQuestions(questions)}), signal: AbortSignal.timeout(150000)});
+  try { return await response.json(); } catch { return {success: false, error: response.status === 404 || response.status === 405 ? 'NOT_DEPLOYED' : 'NETWORK'}; }
+}
+async function verifyQuiz(book, questions) {
+  let res;
+  try { res = await verifyOnce(book, questions); } catch { res = {success: false, error: 'NETWORK'}; }
+  if (!res?.success && res?.error === 'AI_BUSY') {
+    await new Promise(resolve => setTimeout(resolve, BUSY_RETRY_WAIT));
+    try { res = await verifyOnce(book, questions); } catch { res = {success: false, error: 'NETWORK'}; }
+  }
+  return res;
+}
+// 확인 결과를 메모에 씁니다. 선생님이 남긴 다른 메모와 이전 '확인 필요' 표시는 지우지 않고, 새 표시를 더합니다.
+function checkMemo(memo, res, {clearFlags = false} = {}) {
+  const others = [], flags = clearFlags ? new Map() : memoFlags(memo);
+  String(memo || '').split('\n').forEach(line => {
+    const t = line.trim();
+    if (!t || CHECK_HEAD.test(t) || t === UNKNOWN_LINE || FLAG_LINE.test(t) || (clearFlags && WHOLE_FLAG.test(t))) return;
+    others.push(t);
+  });
+  let head, whole = [];
+  if (res.unknown) {
+    head = `[AI 사실 확인 ${todayText()}] 확인 못 함: ${res.reason || 'AI가 이 책을 잘 몰라요.'}`;
+    whole = [UNKNOWN_LINE];
+  } else {
+    let bad = 0;
+    (res.results || []).forEach(r => {
+      if (r.verdict === 'ok') return;
+      bad++;
+      const reason = `${r.verdict === 'wrong' ? '틀렸을 수 있음: ' : 'AI가 확실하지 않음: '}${r.reason || ''}`.trim();
+      flags.set(r.number, flags.has(r.number) && flags.get(r.number) !== reason ? `${flags.get(r.number)} / ${reason}` : reason);
+    });
+    head = `[AI 사실 확인 ${todayText()}] ${bad ? `확인 필요 ${bad}문제` : '문제 없음'}${res.familiarity === 'medium' ? ' (AI가 큰 줄거리만 앎)' : ''}`;
+  }
+  const flagLines = max => [...flags].sort((a, b) => a[0] - b[0]).map(([n, why]) => `확인 필요 ${n}번: ${String(why).slice(0, max)}`);
+  for (const [max, keep] of [[120, others], [60, others], [40, others], [40, others.map(o => o.slice(0, 40))], [30, []]]) {
+    const text = [head, ...keep, ...whole, ...flagLines(max)].join('\n');
+    if (text.length <= 500) return text;
+  }
+  return [head, ...whole, ...flagLines(30)].join('\n').slice(0, 500);
+}
+const checkPassed = (res, allowUnknown) => res.unknown ? allowUnknown : (res.results || []).every(r => r.verdict === 'ok');
+function checkSummary(res) {
+  if (res.unknown) return `AI가 이 책을 몰라 확인하지 못했어요 (${res.reason || '책 정보 부족'})`;
+  const bad = (res.results || []).filter(r => r.verdict !== 'ok');
+  return bad.length ? `확인 필요 ${bad.map(r => `${r.number}번`).join(', ')}` : '모든 문제가 책 내용과 맞아요';
+}
+
+$('verifyBtn').onclick = async () => {
+  if (busy || !editing) return;
+  const questions = collectQuestions();
+  if (!$('edTitle').value.trim()) { $('editorStatus').textContent = MESSAGES.TITLE_REQUIRED; return; }
+  const bad = questions.findIndex(q => !q.text || !q.answer || !q.choices[q.answer - 1] || q.choices.filter(Boolean).length < 2);
+  if (bad >= 0) { $('editorStatus').textContent = errorMessage({error: 'INVALID_QUESTION', number: bad + 1}); return; }
+  setBusy(true); $('editorStatus').textContent = 'AI가 문제마다 책 내용과 맞는지 확인하고 있어요. 1분쯤 걸려요.';
+  try {
+    const book = {title: $('edTitle').value.trim(), author: $('edAuthor').value.trim(), level: $('edLevel').value.trim()};
+    const res = await verifyQuiz(book, questions);
+    if (!res?.success) { $('editorStatus').textContent = `AI 사실 확인을 하지 못했어요. ${batchError(res)}`; return; }
+    $('edMemo').value = checkMemo($('edMemo').value, res);
+    renderQuestions(questions); dirty = true;
+    $('editorStatus').textContent = `${checkSummary(res)}. 결과를 메모에 적었으니 ‘저장’을 눌러야 남아요.`;
+  } finally { setBusy(false); }
+};
+
+// ── 검토중 일괄 승인 ─────────────────────────────
+function renderApproveList() {
+  const list = $('approveList');
+  list.replaceChildren();
+  overview.books.filter(b => (b.status || '검토중') === '검토중').forEach((book, i) => {
+    const item = el('li', 'batch-item'), box = el('input'), flags = flagSummary(book.memo);
+    box.type = 'checkbox'; box.id = `approvePick${i}`; box.dataset.id = book.id;
+    const label = el('label', '', `${book.author ? `${book.title} (${book.author})` : book.title} · ${book.questions.length}문제`);
+    label.htmlFor = box.id;
+    item.append(box, label);
+    if (flags) item.append(el('span', 'flag-chip', flags));
+    list.append(item);
+  });
+  if (!list.childElementCount) list.append(el('li', 'empty-note', '검토중인 퀴즈가 없어요.'));
+  $('approveAll').checked = false;
+}
+$('approveAll').onchange = () => { $('approveList').querySelectorAll('input[type=checkbox]').forEach(b => { b.checked = $('approveAll').checked; }); };
+$('approveOpenBtn').onclick = async () => {
+  if (busy) return;
+  setBusy(true);
+  try { await loadOverview(); } catch (error) { $('globalStatus').textContent = error.res ? errorMessage(error.res) : '목록을 불러오지 못했어요.'; return; }
+  finally { setBusy(false); }
+  renderApproveList();
+  $('approvePanel').hidden = false; $('approveStatus').textContent = ''; $('approveResults').replaceChildren();
+  $('approveHeading').focus();
+};
+$('approveCloseBtn').onclick = () => { if (!busy) $('approvePanel').hidden = true; };
+$('approveRunBtn').onclick = async () => {
+  if (busy) return;
+  const ids = [...$('approveList').querySelectorAll('input[type=checkbox]:checked')].map(b => b.dataset.id);
+  if (!ids.length) { $('approveStatus').textContent = '승인할 퀴즈를 골라 주세요.'; return; }
+  const allowUnknown = $('approveUnknown').checked;
+  setBusy(true);
+  const results = $('approveResults'); results.replaceChildren();
+  let approved = 0, held = 0, failed = 0, stopped = false;
+  try {
+    await loadOverview();
+    for (const [i, id] of ids.entries()) {
+      const book = overview.books.find(b => b.id === id);
+      const name = book ? (book.author ? `${book.title} (${book.author})` : book.title) : id;
+      const row = el('li', 'batch-result is-working', `${name} — 확인하는 중…`); results.append(row);
+      const done = (cls, text) => { row.className = `batch-result ${cls}`; row.textContent = `${name} — ${text}`; };
+      if (stopped) { done('is-skipped', '멈춤'); continue; }
+      if (!book || (book.status || '검토중') !== '검토중') { held++; done('is-skipped', '이제 검토중이 아니라서 건너뛰었어요.'); continue; }
+      const leftFlags = memoFlags(book.memo).size || String(book.memo || '').split('\n').some(l => WHOLE_FLAG.test(l.trim()) && !(allowUnknown && l.trim() === UNKNOWN_LINE));
+      if (leftFlags) { held++; done('is-flagged', `‘확인 필요’ 표시가 남아 있어서 승인하지 않았어요. 편집 화면에서 확인해 주세요.`); continue; }
+      $('approveStatus').textContent = `${i + 1}/${ids.length}번째 퀴즈를 AI가 확인하고 있어요. 이 화면을 닫지 말고 기다려 주세요.`;
+      const res = await verifyQuiz(book, book.questions);
+      if (!res?.success) { failed++; done('is-failed', `AI 확인을 하지 못해 승인하지 않았어요. ${batchError(res)}`); if (STOP_ERRORS.has(res?.error)) stopped = true; continue; }
+      let memo = checkMemo(book.memo, res);
+      // 선생님이 'AI가 모르는 책도 승인'을 고르면, 전체 확인 표시 대신 선생님이 확인했다는 줄을 남깁니다.
+      if (res.unknown && allowUnknown) memo = memo.replace(UNKNOWN_LINE, `선생님 확인으로 승인 ${todayText()} (AI는 이 책을 몰라요)`).slice(0, 500);
+      const saved = await call('teacherSaveQuiz', {book: bookPayload(book, memo), questions: plainQuestions(book.questions)}).catch(() => null);
+      if (!saved?.success) { failed++; done('is-failed', `확인 결과를 저장하지 못해 승인하지 않았어요. ${errorMessage(saved)}`); continue; }
+      if (!checkPassed(res, allowUnknown)) { held++; done('is-flagged', `승인하지 않았어요: ${checkSummary(res)}. 메모에 표시해 뒀어요.`); continue; }
+      const changed = await call('teacherSetStatus', {bookId: book.id, status: '승인'}).catch(() => null);
+      if (!changed?.success) { failed++; done('is-failed', `확인은 끝났지만 승인하지 못했어요. ${errorMessage(changed)}`); continue; }
+      approved++; done('is-done', `승인했어요 · ${checkSummary(res)}`);
+    }
+  } catch (error) {
+    $('approveStatus').textContent = error.res ? errorMessage(error.res) : '연결이 끊겼어요. 목록을 새로 불러와 확인해 주세요.';
+    return;
+  } finally {
+    try { await loadOverview(); } catch { /* 아래 안내로 충분합니다. */ }
+    setBusy(false);
+  }
+  $('approveStatus').textContent = `끝났어요. 승인 ${approved}권 · 승인 안 함 ${held}권 · 실패 ${failed}권.${stopped ? ' 같은 오류가 이어질 것 같아 나머지는 멈췄어요.' : ''}${held ? ' 승인하지 않은 퀴즈는 ‘AI 확인 필요’로 골라 고친 뒤 승인해 주세요.' : ''}`;
+};
+
+// ── 문제 시트 올리기 ─────────────────────────────
+// 내려받은 '퀴즈 문제' CSV와 같은 열로 만든 파일을 읽고, 미리보기에서 확인한 뒤 책마다 '검토중'으로 저장합니다.
+// 승인된 퀴즈는 바꾸지 않습니다. 바뀐 내용이 없는 책도 건너뜁니다.
+let importPlan = null;
+const ACTION_TEXT = {create: '새 퀴즈로 저장', replace: '검토중으로 바꿔 저장', skip: '건너뜀', error: '고칠 곳이 있어 건너뜀'};
+const ACTION_CLASS = {create: 'is-done', replace: 'is-flagged', skip: 'is-skipped', error: 'is-error'};
+async function readCSVFile(file) {
+  const bytes = await file.arrayBuffer();
+  // 엑셀이 한국어 윈도우에서 저장한 CSV는 EUC-KR일 수 있습니다.
+  try { return new TextDecoder('utf-8', {fatal: true}).decode(bytes); } catch { return new TextDecoder('euc-kr').decode(bytes); }
+}
+function renderImportPlan() {
+  const list = $('importList'); list.replaceChildren();
+  const count = {create: 0, replace: 0, skip: 0, error: 0};
+  importPlan.books.forEach(b => {
+    count[b.action]++;
+    const li = el('li', `batch-result ${ACTION_CLASS[b.action]}`, `${b.label || '(제목 없음)'}${b.action === 'error' ? '' : ` · ${b.questions.length}문제`} — ${ACTION_TEXT[b.action]}${b.existing ? ` (${b.existing.id})` : ''}${b.reason ? `: ${b.reason}` : ''}`);
+    if (b.errors.length) { const ul = el('ul', 'import-errors'); b.errors.slice(0, 8).forEach(e => ul.append(el('li', '', e))); if (b.errors.length > 8) ul.append(el('li', '', `그 밖에 ${b.errors.length - 8}곳`)); li.append(ul); }
+    list.append(li);
+  });
+  $('importSummary').textContent = `책 ${importPlan.books.length}권: 새로 저장 ${count.create} · 검토중으로 바꿈 ${count.replace} · 건너뜀 ${count.skip} · 고칠 곳 있음 ${count.error}. 저장하면 모두 ‘검토중’이 되어 승인 전까지 학생에게 보이지 않아요.`;
+  $('importRunBtn').hidden = !(count.create + count.replace);
+}
+$('importInput').onchange = async () => {
+  const file = $('importInput').files[0];
+  $('importInput').value = '';
+  if (busy || !file) return;
+  if (!/\.csv$/i.test(file.name)) { $('exportStatus').textContent = 'CSV 파일만 올릴 수 있어요. 엑셀이나 구글 시트에서 CSV로 저장해 올려 주세요.'; return; }
+  setBusy(true); $('exportStatus').textContent = '파일을 읽고 있어요.';
+  try {
+    await loadOverview();
+    const plan = QuizImport.plan(await readCSVFile(file), overview.books);
+    if (plan.error) { $('exportStatus').textContent = plan.error; return; }
+    importPlan = plan; renderImportPlan();
+    $('importPanel').hidden = false; $('importStatus').textContent = ''; $('exportStatus').textContent = '';
+    $('importHeading').focus();
+  } catch (error) {
+    $('exportStatus').textContent = error.res ? errorMessage(error.res) : '파일을 읽지 못했어요. CSV 파일인지 확인해 주세요.';
+  } finally { setBusy(false); }
+};
+$('importCloseBtn').onclick = () => { if (!busy) { $('importPanel').hidden = true; importPlan = null; } };
+$('importRunBtn').onclick = async () => {
+  if (busy || !importPlan) return;
+  const todo = importPlan.books.filter(b => b.action === 'create' || b.action === 'replace');
+  const verify = $('importVerify').checked;
+  setBusy(true);
+  const list = $('importList'); list.replaceChildren();
+  let saved = 0, flagged = 0, failed = 0, unchecked = 0, verifyStopped = '';
+  try {
+    for (const [i, plan] of todo.entries()) {
+      const row = el('li', 'batch-result is-working', `${plan.label} — 저장하는 중…`); list.append(row);
+      const done = (cls, text) => { row.className = `batch-result ${cls}`; row.textContent = `${plan.label} — ${text}`; };
+      $('importStatus').textContent = `${i + 1}/${todo.length}권째 저장하고 있어요. 이 화면을 닫지 말고 기다려 주세요.`;
+      // 문제를 통째로 바꾸므로 이전 문제에 붙은 '확인 필요' 표시는 지우고, 올린 날짜를 남깁니다.
+      const base = String(plan.book.memo || '').split('\n').map(l => l.trim()).filter(l => l && !FLAG_LINE.test(l) && !WHOLE_FLAG.test(l) && !CHECK_HEAD.test(l) && !UPLOAD_HEAD.test(l));
+      let memo = [`[시트 업로드 ${todayText()}]`, ...base].join('\n').slice(0, 500);
+      const res = await call('teacherSaveQuiz', {book: bookPayload(plan.book, memo), questions: plan.questions}).catch(() => null);
+      if (!res?.success) { failed++; done('is-failed', `저장하지 못했어요. ${errorMessage(res)}`); continue; }
+      await call('teacherSetStatus', {bookId: res.id, status: '검토중'}).catch(() => null);
+      saved++;
+      if (!verify || verifyStopped) { unchecked += verify ? 1 : 0; done('is-done', `${res.id} 검토중으로 저장 · ${plan.questions.length}문제${verifyStopped ? ` · AI 확인 못 함(${verifyStopped})` : ''}`); continue; }
+      row.textContent = `${plan.label} — ${res.id} 저장, AI가 책 내용과 맞는지 확인하는 중…`;
+      const check = await verifyQuiz(plan.book, plan.questions);
+      if (!check?.success) {
+        unchecked++;
+        if (STOP_ERRORS.has(check?.error)) verifyStopped = batchError(check);
+        done('is-skipped', `${res.id} 검토중으로 저장 · AI 확인은 하지 못했어요. ${batchError(check)}`); continue;
+      }
+      memo = checkMemo(memo, check);
+      const again = await call('teacherSaveQuiz', {book: bookPayload({...plan.book, id: res.id}, memo), questions: plan.questions}).catch(() => null);
+      const ok = checkPassed(check, false);
+      if (!ok) flagged++;
+      done(ok ? 'is-done' : 'is-flagged', `${res.id} 검토중으로 저장 · ${checkSummary(check)}${again?.success ? '' : ' (확인 결과를 메모에 남기지 못했어요)'}`);
+    }
+  } finally {
+    try { await loadOverview(); } catch { /* 아래 안내로 충분합니다. */ }
+    setBusy(false);
+  }
+  importPlan = null; $('importRunBtn').hidden = true;
+  $('importStatus').textContent = `끝났어요. 검토중으로 저장 ${saved}권${verify ? ` · AI 확인 필요 ${flagged}권 · AI 확인 못 함 ${unchecked}권` : ''} · 실패 ${failed}권. 목록에서 확인한 뒤 ‘검토중 일괄 승인’이나 편집 화면에서 승인해 주세요.`;
+};
