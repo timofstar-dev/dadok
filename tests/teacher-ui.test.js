@@ -13,8 +13,8 @@ async function page(t,server) {
   t.after(()=>dom.window.close());
   const w=dom.window, calls=[];
   w.confirm=()=>true;
-  w.fetch=async(url,init)=>{const body=JSON.parse(init.body);calls.push(body);return {ok:true,json:async()=>server(body,calls)};};
-  const script=w.document.createElement('script');script.textContent=fs.readFileSync(path.join(root,'teacher.js'),'utf8');w.document.body.append(script);
+  w.fetch=async(url,init)=>{const body=init?.body?JSON.parse(init.body):{action:new URL(url).searchParams.get('action'),method:'GET'};calls.push(body);return {ok:true,json:async()=>server(body,calls)};};
+  for(const file of ['school-model.js','quiz-model.js','quiz-export.js','teacher.js']){const script=w.document.createElement('script');script.textContent=fs.readFileSync(path.join(root,file),'utf8');w.document.body.append(script);}
   const $=id=>w.document.getElementById(id);
   const flush=()=>new Promise(r=>setTimeout(r,0));
   return {w,$,calls,flush,
@@ -243,4 +243,28 @@ test('a paper quiz can be cancelled and a failing grade says when to retry',asyn
   await p.$('paperList').querySelectorAll('button')[1].onclick();
   assert.equal(p.calls.at(-2).action,'teacherCancelPaper');
   assert.match(p.$('globalStatus').textContent,/P-0008 종이 퀴즈를 취소했어요/);
+});
+
+test('teachers can download the book list and the quiz questions as sheets',async t=>{
+  const downloads=[];
+  const p=await page(t,body=>{
+    if(body.action==='getFullData') return {logs:[['2026-10-01','3','아시아반','가람','만복이네 떡집(김리리)',80,'',20]],allRequiredBooksByYear:{}};
+    return {success:true,books:[book('Q006','승인')],requests:[{title:'만복이네 떡집(김리리)',count:1,latest:'3학년 아시아반 가람',status:'요청'}]};
+  });
+  p.w.URL.createObjectURL=blob=>{downloads.push(blob);return 'blob:x';};
+  p.w.URL.revokeObjectURL=()=>{};
+  p.w.HTMLAnchorElement.prototype.click=function(){downloads[downloads.length-1].name=this.download;};
+  await p.login('teacher-pass');
+  await p.click('exportBooksBtn');
+  assert.match(downloads[0].name,/^다독다독_책리스트_\d{8}\.csv$/);
+  const books=await downloads[0].text();
+  assert.match(books,/^\uFEFF?책 제목,지은이,도서ID,퀴즈 상태/);
+  assert.match(books,/만복이네 떡집,김리리,,없음,0,,1,1,3,80,2026-10-01,1,/);
+  assert.doesNotMatch(books,/가람/,'student names stay out of the file');
+  assert.match(p.$('exportStatus').textContent,/책 2권.*퀴즈가 없는 책은 1권/);
+  await p.click('exportQuestionsBtn');
+  const questions=await downloads[1].text();
+  assert.match(downloads[1].name,/^다독다독_퀴즈문제_\d{8}\.csv$/);
+  assert.match(questions,/Q006,책 Q006,지은이,4,승인,1,질문,가,나,다,,2/);
+  assert.ok(p.calls.every(c=>!/^teacher(Save|Set|Close)/.test(c.action||'')),'downloads write nothing');
 });

@@ -64,6 +64,18 @@
         </div>
         <ul id="bookList" class="book-cards" aria-label="퀴즈 목록"></ul>
 
+        <section id="exportSection" class="export-section" aria-labelledby="exportHeading">
+          <div class="section-head mt-5">
+            <h2 id="exportHeading">시트로 내려받기</h2>
+            <span class="teacher-help">CSV 파일이에요. 엑셀로 열거나 구글 시트의 파일 &gt; 가져오기로 올리면 돼요. 학생 이름은 들어가지 않아요.</span>
+          </div>
+          <div class="section-tools">
+            <button type="button" class="button is-small is-link is-light" id="exportBooksBtn">책 리스트 내려받기</button>
+            <button type="button" class="button is-small is-link is-light" id="exportQuestionsBtn">퀴즈 문제 내려받기</button>
+          </div>
+          <p id="exportStatus" class="teacher-status" role="status" aria-live="polite"></p>
+        </section>
+
         <div class="section-head mt-6">
           <h2 id="requestHeading">출제 요청</h2>
           <span class="teacher-help">퀴즈가 없는 책을 기록한 학생 수가 많은 순서예요.</span>
@@ -140,6 +152,9 @@
       </section>
     </div>
   </main>
+  <script src="school-model.js"></script>
+  <script src="quiz-model.js"></script>
+  <script src="quiz-export.js"></script>
   <script src="teacher.js"></script>
 <!-- 이용 영상 단추 (app-videos/guide-button.html → 각 앱 </body> 앞에 넣음, node app-videos/add-guide-button.mjs) -->
 <div id="sca-guide" data-src="teacher-guide.mp4" data-title="다독다독 퀴즈 관리 이용 영상" data-float="1">

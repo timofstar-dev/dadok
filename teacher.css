@@ -95,3 +95,5 @@ body{background:var(--paper);color:var(--ink);font-family:var(--font-body);min-h
 /* 학교 업무 대시보드 칸 안(?embed): 학교 머리줄을 숨기고 여백을 줄임 */
 .embed .teacher-top{display:none}
 .embed .teacher-shell{padding-top:12px;padding-bottom:24px}
+.export-section .section-tools{flex-wrap:wrap}
+.export-section .teacher-status{margin-top:8px}

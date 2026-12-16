@@ -552,3 +552,50 @@ $('batchOpenBtn').onclick = () => {
 };
 $('batchCloseBtn').onclick = () => { if (!busy) $('batchPanel').hidden = true; };
 $('batchRunBtn').onclick = runBatch;
+
+// ── 시트로 내려받기 ─────────────────────────────
+// 책 리스트: 퀴즈 도서 + 출제 요청 + 학생 독서 기록(전체 학년도) + 필독서를 책 제목으로 묶습니다.
+// 퀴즈 문제: 한 줄이 한 문제(도서ID·책 제목·지은이·단계·상태·번호·문제·보기1~4·정답).
+// 서버에는 아무것도 쓰지 않습니다. 독서 기록은 학생 화면과 같은 getFullData를 읽습니다.
+function downloadCSV(name, text) {
+  const url = URL.createObjectURL(new Blob([text], {type: 'text/csv;charset=utf-8'}));
+  const link = Object.assign(document.createElement('a'), {href: url, download: name});
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function readFullData() {
+  const response = await fetch(`${TEACHER_API_URL}?action=getFullData`, {signal: AbortSignal.timeout(30000)});
+  if (!response.ok) throw new Error('NETWORK');
+  const res = await response.json();
+  if (!Array.isArray(res?.logs)) throw new Error('INVALID_LOGS');
+  return {logs: res.logs, requiredBooksByYear: res.allRequiredBooksByYear || (res.allRequiredBooks ? {[res.requiredBooksYear || '']: res.allRequiredBooks} : {})};
+}
+$('exportBooksBtn').onclick = async () => {
+  if (busy) return;
+  setBusy(true); $('exportStatus').textContent = '독서 기록을 모으고 있어요.';
+  try {
+    await loadOverview();
+    let full = {logs: [], requiredBooksByYear: {}}, partial = false;
+    try { full = await readFullData(); } catch { partial = true; }
+    const rows = QuizExport.bookRows({books: overview.books, requests: overview.requests, ...full});
+    downloadCSV(`다독다독_책리스트_${QuizExport.stamp()}.csv`, QuizExport.toCSV(QuizExport.BOOK_COLUMNS, rows));
+    const noQuiz = rows.filter(r => r[3] === '없음').length;
+    $('exportStatus').textContent = partial
+      ? `학생 독서 기록을 읽지 못해서, 퀴즈 도서와 출제 요청 ${rows.length}권만 내려받았어요.`
+      : `책 ${rows.length}권을 내려받았어요. 그중 퀴즈가 없는 책은 ${noQuiz}권이에요.`;
+  } catch (error) {
+    $('exportStatus').textContent = error.res ? errorMessage(error.res) : '목록을 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+  } finally { setBusy(false); }
+};
+$('exportQuestionsBtn').onclick = async () => {
+  if (busy) return;
+  setBusy(true); $('exportStatus').textContent = '퀴즈 문제를 모으고 있어요.';
+  try {
+    await loadOverview();
+    const rows = QuizExport.questionRows(overview.books);
+    downloadCSV(`다독다독_퀴즈문제_${QuizExport.stamp()}.csv`, QuizExport.toCSV(QuizExport.QUESTION_COLUMNS, rows));
+    $('exportStatus').textContent = `퀴즈 ${overview.books.length}권, 문제 ${rows.length}개를 내려받았어요.`;
+  } catch (error) {
+    $('exportStatus').textContent = error.res ? errorMessage(error.res) : '목록을 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+  } finally { setBusy(false); }
+};
