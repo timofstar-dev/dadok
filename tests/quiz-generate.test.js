@@ -71,7 +71,8 @@ test('endpoint returns a cleaned draft and maps Gemini errors', async () => {
     const e = fakeFetch({gemini: {ok: false, status, text: async () => text}});
     assert.equal((await (await createQuizGenerateEndpoint({fetchImpl: e.impl, delays: [0, 0]})(ctx({password: 'pw', title: '책'}))).json()).error, code);
     const aiCalls = e.calls.filter(c => !c.url.startsWith('https://script.google.com/')).length;
-    assert.equal(aiCalls, code === 'AI_BUSY' ? 4 : 1, 'only a busy server is retried (2 more times, then the light model)');
+    // 바쁨(503)은 같은 모델로 2번 더, 그다음 가벼운 모델. 무료 한도(429)는 곧바로 가벼운 모델로 한 번. 키 오류는 다시 하지 않음.
+    assert.equal(aiCalls, {AI_BUSY: 4, AI_RATE_LIMIT: 2, AI_BAD_KEY: 1}[code]);
   }
 });
 
@@ -87,4 +88,17 @@ test('a busy Gemini is retried and can fall back to the light model', async () =
   assert.equal(res.success, true);
   assert.equal(res.model, 'gemini-flash-lite-latest');
   assert.deepEqual(models, ['gemini-flash-latest', 'gemini-flash-latest', 'gemini-flash-latest', 'gemini-flash-lite-latest']);
+});
+
+test('a free-tier limit (429) on the main model goes straight to the light model', async () => {
+  const {createQuizGenerateEndpoint} = await lib();
+  const models = [];
+  const f = fakeFetch({gemini: url => {
+    const model = /models\/([^:]+):/.exec(url)[1]; models.push(model);
+    if (model === 'gemini-flash-latest') return {ok: false, status: 429, text: async () => 'quota'};
+    return geminiReply({familiarity: 'high', identified: 'x', questions: Array.from({length: 10}, (_, i) => q(i + 1))});
+  }});
+  const res = await (await createQuizGenerateEndpoint({fetchImpl: f.impl, delays: [0, 0]})(ctx({password: 'pw', title: '책'}))).json();
+  assert.equal(res.success, true);
+  assert.deepEqual(models, ['gemini-flash-latest', 'gemini-flash-lite-latest']);
 });

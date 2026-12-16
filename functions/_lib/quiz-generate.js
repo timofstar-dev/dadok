@@ -104,7 +104,11 @@ export const FALLBACK_MODEL = 'gemini-flash-lite-latest';
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Gemini는 사람이 몰리면 503(바쁨)을 자주 돌려줍니다. 같은 모델로 잠깐 쉬었다 두 번 더 해 보고,
-// 그래도 바쁘면 가벼운 모델로 한 번 더 해 봅니다. 키·사용량 오류는 다시 해도 같아서 바로 돌려줍니다.
+// 그래도 바쁘면 가벼운 모델로 한 번 더 해 봅니다.
+// 무료 한도(429)는 모델마다 따로 세고 기본 모델의 하루 한도가 훨씬 적어서,
+// 기본 모델에서 한도에 걸리면 같은 모델을 다시 두드리지 않고 가벼운 모델로 바로 넘어갑니다.
+// 가벼운 모델까지 한도에 걸리거나 키가 틀린 경우는 다시 해도 같아서 바로 돌려줍니다.
+// ...ask(프롬프트·스키마·온도)는 AI 사실 확인(quiz-verify.js)이 같은 재시도를 쓰려고 넘깁니다.
 export async function askWithRetry({book, apiKey, model, fallback = FALLBACK_MODEL, fetchImpl, delays = [2000, 5000], ...ask}) {
   const plan = [model, ...delays.map(() => model), ...(fallback && fallback !== model ? [fallback] : [])];
   let lastError;
@@ -113,6 +117,10 @@ export async function askWithRetry({book, apiKey, model, fallback = FALLBACK_MOD
     try { return {raw: await askGemini({book, apiKey, model: m, fetchImpl, ...ask}), model: m}; }
     catch (error) {
       lastError = error;
+      if (error?.code === 'AI_RATE_LIMIT' && fallback && m !== fallback) {
+        // 남은 기본 모델 재시도는 건너뛰고 가벼운 모델로 한 번만 해 봅니다.
+        return {raw: await askGemini({book, apiKey, model: fallback, fetchImpl, ...ask}), model: fallback};
+      }
       if (error?.code !== 'AI_BUSY') throw error;
     }
   }
