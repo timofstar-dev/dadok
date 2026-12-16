@@ -97,3 +97,6 @@ body{background:var(--paper);color:var(--ink);font-family:var(--font-body);min-h
 .embed .teacher-shell{padding-top:12px;padding-bottom:24px}
 .export-section .section-tools{flex-wrap:wrap}
 .export-section .teacher-status{margin-top:8px}
+.import-panel,.approve-panel{margin-top:12px}
+.import-panel .checkbox,.approve-panel .checkbox{display:block;margin:8px 0}
+.batch-result.is-error{color:#a2302a}

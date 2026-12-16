@@ -59,9 +59,23 @@
           <div class="section-tools">
             <label for="statusFilter" class="is-sr-only">상태로 거르기</label>
             <div class="select is-small"><select id="statusFilter"><option value="">전체</option><option value="검토중">검토중</option><option value="승인">승인</option><option value="보류">보류</option><option value="확인필요">AI 확인 필요</option></select></div>
+            <button type="button" class="button is-small is-success is-light" id="approveOpenBtn">검토중 일괄 승인</button>
             <button type="button" class="button is-small is-info" id="newQuizBtn">＋ 새 퀴즈</button>
           </div>
         </div>
+        <section id="approvePanel" class="ai-panel approve-panel" hidden aria-labelledby="approveHeading">
+          <h3 id="approveHeading" tabindex="-1">검토중 퀴즈 일괄 승인</h3>
+          <p class="teacher-help">고른 퀴즈마다 AI가 문제와 정답이 책 내용과 맞는지 한 번 더 확인한 뒤, 문제가 없을 때만 승인해요. 틀렸거나 확실하지 않은 문제가 있으면 승인하지 않고 그 문제에 ‘확인 필요’ 표시를 남겨요. 이미 ‘확인 필요’ 표시가 남은 퀴즈도 승인하지 않아요. AI는 책 본문 없이 이미 아는 내용으로만 확인하니, 선생님 검토를 대신하지는 못해요.</p>
+          <label class="checkbox approve-all"><input type="checkbox" id="approveAll"> 모두 고르기</label>
+          <ul id="approveList" class="batch-list"></ul>
+          <label class="checkbox approve-unknown"><input type="checkbox" id="approveUnknown"> AI가 내용을 모르는 책도 승인하기 (제가 책과 직접 맞춰 봤어요)</label>
+          <div class="section-tools">
+            <button type="button" class="button is-success" id="approveRunBtn">확인하고 승인</button>
+            <button type="button" class="button is-white" id="approveCloseBtn">닫기</button>
+          </div>
+          <p id="approveStatus" class="teacher-status" role="status" aria-live="polite"></p>
+          <ol id="approveResults" class="batch-results"></ol>
+        </section>
         <ul id="bookList" class="book-cards" aria-label="퀴즈 목록"></ul>
 
         <section id="exportSection" class="export-section" aria-labelledby="exportHeading">
@@ -72,8 +86,22 @@
           <div class="section-tools">
             <button type="button" class="button is-small is-link is-light" id="exportBooksBtn">책 리스트 내려받기</button>
             <button type="button" class="button is-small is-link is-light" id="exportQuestionsBtn">퀴즈 문제 내려받기</button>
+            <label class="button is-small is-link" for="importInput">문제 시트 올리기</label>
+            <input id="importInput" class="photo-input" type="file" accept=".csv,text/csv">
           </div>
+          <p class="teacher-help">문제 시트는 ‘퀴즈 문제 내려받기’와 같은 열로 만들어 CSV로 저장해 올려요. 구글 시트는 파일 &gt; 다운로드 &gt; CSV를 쓰면 돼요. 새 책은 도서ID를 비워 두세요. 올린 퀴즈는 모두 <b>검토중</b>으로 저장되고, 승인된 퀴즈는 바꾸지 않아요.</p>
           <p id="exportStatus" class="teacher-status" role="status" aria-live="polite"></p>
+          <section id="importPanel" class="ai-panel import-panel" hidden aria-labelledby="importHeading">
+            <h3 id="importHeading" tabindex="-1">올릴 내용 확인</h3>
+            <p id="importSummary" class="teacher-help"></p>
+            <ol id="importList" class="batch-results"></ol>
+            <label class="checkbox"><input type="checkbox" id="importVerify" checked> 저장한 뒤 AI로 책 내용과 맞는지 확인하기</label>
+            <div class="section-tools">
+              <button type="button" class="button is-success" id="importRunBtn">검토중으로 저장</button>
+              <button type="button" class="button is-white" id="importCloseBtn">닫기</button>
+            </div>
+            <p id="importStatus" class="teacher-status" role="status" aria-live="polite"></p>
+          </section>
         </section>
 
         <div class="section-head mt-6">
@@ -146,6 +174,7 @@
           <span class="editor-spacer"></span>
           <button type="button" class="button is-light" id="holdBtn">보류</button>
           <button type="button" class="button is-light" id="reviewBtn">검토중으로</button>
+          <button type="button" class="button is-warning is-light" id="verifyBtn">AI 사실 확인</button>
           <button type="button" class="button is-info is-light" id="saveBtn">저장</button>
           <button type="button" class="button is-success" id="approveBtn">저장하고 승인</button>
         </div>
@@ -155,6 +184,7 @@
   <script src="school-model.js"></script>
   <script src="quiz-model.js"></script>
   <script src="quiz-export.js"></script>
+  <script src="quiz-import.js"></script>
   <script src="teacher.js"></script>
 <!-- 이용 영상 단추 (app-videos/guide-button.html → 각 앱 </body> 앞에 넣음, node app-videos/add-guide-button.mjs) -->
 <div id="sca-guide" data-src="teacher-guide.mp4" data-title="다독다독 퀴즈 관리 이용 영상" data-float="1">

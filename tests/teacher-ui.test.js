@@ -14,7 +14,7 @@ async function page(t,server) {
   const w=dom.window, calls=[];
   w.confirm=()=>true;
   w.fetch=async(url,init)=>{const body=init?.body?JSON.parse(init.body):{action:new URL(url).searchParams.get('action'),method:'GET'};calls.push(body);return {ok:true,json:async()=>server(body,calls)};};
-  for(const file of ['school-model.js','quiz-model.js','quiz-export.js','teacher.js']){const script=w.document.createElement('script');script.textContent=fs.readFileSync(path.join(root,file),'utf8');w.document.body.append(script);}
+  for(const file of ['school-model.js','quiz-model.js','quiz-export.js','quiz-import.js','teacher.js']){const script=w.document.createElement('script');script.textContent=fs.readFileSync(path.join(root,file),'utf8');w.document.body.append(script);}
   const $=id=>w.document.getElementById(id);
   const flush=()=>new Promise(r=>setTimeout(r,0));
   return {w,$,calls,flush,
