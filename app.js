@@ -92,6 +92,7 @@ async function loadGlobalData() {
   const res = await readJSON(`${API_URL}?action=getFullData`);
   if (!Array.isArray(res.logs)) throw new Error('INVALID_LOGS');
   allLogs = res.logs;
+  bibleCatalog = res.bibleBooks || [];
   allRequiredBooks = res.allRequiredBooksByYear || {[res.requiredBooksYear || config.rosterYear]:res.allRequiredBooks || {}};
   bookConfigYear = Number(res.requiredBooksYear || config.rosterYear);
   journeyDataReady = true;
@@ -112,6 +113,7 @@ function selectYear() {
   studentDB = hasOfficialRoster ? roster : SchoolModel.mergeRecordedRoster({}, yearLogs);
   globalData = SchoolModel.filterRoster(yearLogs, studentDB);
   $('yearPeriod').textContent = `${selectedYear}-03-01 ~ ${selectedYear + 1}-02-${new Date(Date.UTC(selectedYear + 1, 2, 0)).getUTCDate()} · 이 기간의 기록만 집계합니다.`;
+  renderBible();
   const names = classNames(studentDB);
   JourneyUI.setClassOrder(names);
   options('classFilter', names);
@@ -204,7 +206,7 @@ function showStudentProfile(student) {
   $('dRecentBook').textContent=student.logs[0]?.[4] || '-';
   $('dRecentDate').textContent=dateLabel(student.logs[0]?.[0]);
   $('dBookList').replaceChildren();
-  student.logs.forEach(r=>{const row=$('dBookList').insertRow();[dateLabel(r[0]),r[4],`${r[5]}p`,`+${stepsOf(r)}`].forEach(v=>row.insertCell().textContent=v);});
+  student.logs.forEach(r=>{const row=$('dBookList').insertRow();[dateLabel(r[0]),r[4],isBibleLog(r) ? r[6] : `${r[5]}p`,`+${stepsOf(r)}`].forEach(v=>row.insertCell().textContent=v);});
   $('dashProfile').style.display='block';
 }
 function backToClassTable() { $('dashProfile').style.display='none';$('classTableContainer').style.display='block'; }
@@ -470,3 +472,78 @@ window.onload = async () => {
   setInterval(refreshCalendar,60000);
   window.addEventListener('focus',refreshCalendar);
 };
+
+
+let bibleCatalog = [], bibleSaving = false;
+const isBibleLog = r => String(r[4]).startsWith('[성경] ') && /^\d+[장편]$/.test(r[6]);
+for (const id of ['bGrade','bClass','bName']) {
+  $(id).onchange = () => {
+    if (id === 'bGrade') $('bClass').value = '';
+    if (id !== 'bName') $('bName').value = '';
+    renderBible();
+  };
+}
+
+function renderBible() {
+  options('bGrade',Object.keys(studentDB),'학년 선택');
+  for (const opt of $('bGrade').options) if (opt.value) opt.textContent = opt.value+'학년';
+  const grade = $('bGrade').value;
+  options('bClass',Object.keys(studentDB[grade] || {}),'반 선택');
+  const className = $('bClass').value;
+  options('bName',studentDB[grade]?.[className] || [],'이름 선택');
+  const studentName = $('bName').value;
+  const records = globalData.filter(isBibleLog);
+  renderRank('bRank',records);
+  const mine = records.filter(r => SchoolModel.gradeNumber(r[1]) === Number(grade) && r[2] === className && r[3] === studentName);
+  const read = new Set(mine.map(r => r[4].slice(5)));
+  $('bProgress').value = read.size;
+  $('bSummary').textContent = (read.size === 66 ? '🏅 성경 1독 완료 · ' : '') +
+    read.size+' / 66권 ('+Math.round(read.size*100/66)+'%) · '+mine.reduce((n,r)=>n+stepsOf(r),0).toLocaleString()+'걸음';
+  const current = selectedYear === SchoolModel.schoolYear(today(),config);
+  $('bStatus').textContent = !bibleCatalog.length ? '성경 목록을 불러오지 못했습니다.' :
+    !current ? '지난 학년도는 조회만 가능해요.' : !studentName ? '학년과 반, 이름을 선택하세요.' : '';
+  $('bBooks').replaceChildren();
+  if (!bibleCatalog.length) return;
+  for (const [label,books] of [['구약',bibleCatalog.slice(0,39)],['신약',bibleCatalog.slice(39)]]) {
+    const heading = document.createElement('h3');
+    const count = books.filter(b=>read.has(b.name)).length;
+    heading.textContent = label+' · '+count+' / '+books.length+'권'+(count===books.length?' 🏅 완독':'');
+    heading.className = 'title is-5';
+    const grid = document.createElement('div');
+    grid.className = 'bible-grid';
+    for (const book of books) {
+      const done = read.has(book.name);
+      const button = document.createElement('button');
+      button.disabled = done || !current || !studentName || bibleSaving;
+      button.classList.toggle('done',done);
+      button.textContent = (done?'✓ ':'')+book.name;
+      const info = document.createElement('small');
+      info.textContent = book.chapters+(book.name==='시편'?'편':'장')+' · '+book.steps+'걸음'+(done?' 완료':'');
+      button.append(info);
+      button.onclick = () => saveBible({grade,className,studentName,name:book.name,year:selectedYear,date:today()});
+      grid.append(button);
+    }
+    $('bBooks').append(heading,grid);
+  }
+}
+
+async function saveBible(data) {
+  if (saving || !confirm(data.studentName+' 탐험가님, '+data.name+'을 다 읽었나요? 오늘 날짜로 완독을 기록합니다.')) return;
+  saving = bibleSaving = true;
+  renderBible();
+  $('bStatus').textContent = '저장하고 있어요.';
+  let message;
+  try {
+    const response = await fetch(API_URL,{method:'POST',body:JSON.stringify({...data,action:'completeBible'}),signal:AbortSignal.timeout(30000)});
+    const result = await response.json();
+    if (result.success) showSuccess(result.steps,data.name+' 완독',data);
+    else message = result.error==='ALREADY_CERTIFIED' ? '이미 완독한 책이에요.' : '학년도와 학생 정보를 확인하세요.';
+    await loadGlobalData();
+  } catch {
+    message = '최신 기록을 확인하지 못했습니다. 다시 기록하기 전에 새로고침해 주세요.';
+  } finally {
+    saving = bibleSaving = false;
+    renderBible();
+    if (message) $('bStatus').textContent = message;
+  }
+}

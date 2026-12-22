@@ -11,7 +11,7 @@ const BOOK={id:'B1',title:'어린 왕자',author:'생텍쥐페리',level:4,quest
 const QUIZ={success:true,book:{id:'B1',title:'어린 왕자',author:'생텍쥐페리',level:4},passScore:60,maxSteps:32,
   questions:[1,2,3].map(n=>({text:`문제 ${n}`,choices:[1,2,3,4].map(v=>({value:v,text:`보기 ${v}`}))}))};
 
-async function app(t,{books=[BOOK],quiz=QUIZ,post}) {
+async function app(t,{books=[BOOK],quiz=QUIZ,post,bibleBooks=[],logs=[]}) {
   const html=fs.readFileSync(path.join(root,'index.html'),'utf8').replace(/<script[\s\S]*?<\/script>/g,'');
   const dom=new JSDOM(html,{runScripts:'dangerously',url:'https://dadok.test/'});
   t.after(()=>dom.window.close());
@@ -25,7 +25,7 @@ async function app(t,{books=[BOOK],quiz=QUIZ,post}) {
     if(init?.method==='POST'){const body=JSON.parse(init.body);posts.push(body);return reply(await post(body,posts.length));}
     if(url==='school-config.json')return reply({...config,rosterYear:2026});
     if(url.includes('action=getStudentDB'))return reply({3:{아시아반:['가람']}});
-    if(url.includes('action=getFullData'))return reply({logs:[],allRequiredBooks:{}});
+    if(url.includes('action=getFullData'))return reply({logs,bibleBooks,allRequiredBooks:{}});
     if(url.includes('action=getQuizBooks'))return reply({books});
     if(url.includes('action=getQuiz&')){gets.push(url);return reply(quiz);}
     throw new Error(`Unexpected request ${url}`);
@@ -163,4 +163,27 @@ test('a student who cannot take the quiz is told why instead of printing',async 
   assert.equal(a.w.printed,undefined);
   assert.match(a.$('quizStatus').textContent,/2026-12-01부터/);
   assert.equal(a.$('quizPrintBtn').disabled,true);
+});
+
+test('Bible completion updates progress and ranking without another claim', async t=>{
+  const logs=[];
+  const bibleBooks=[{name:'시편',chapters:150,steps:160}];
+  const {w,$,posts}=await app(t,{logs,bibleBooks,post:data=>{
+    assert.equal(data.action,'completeBible');
+    logs.push([data.date,data.grade+'학년',data.className,data.studentName,'[성경] 시편',0,'150편',160]);
+    return {success:true,steps:160};
+  }});
+  w.confirm=()=>true;
+  $('tab-bible').click();
+  for(const id of ['bGrade','bClass','bName']){
+    $(id).selectedIndex=1;
+    $(id).onchange();
+  }
+  const button=()=>$('bBooks').querySelector('button');
+  assert.equal(button().disabled,false);
+  await button().onclick();
+  assert.equal(posts.length,1);
+  assert.equal($('bProgress').value,1);
+  assert.equal(button().disabled,true);
+  assert.match($('bRank').textContent,/160걸음/);
 });

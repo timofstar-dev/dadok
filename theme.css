@@ -77,3 +77,15 @@ a{color:var(--sein-blue)}a:hover{color:var(--sein-navy)}
 .month-picker{background:var(--surface-tint);border-color:var(--line)}
 .button.is-info.is-outlined{background:transparent;border-color:var(--sein-blue);color:var(--sein-blue)}
 .button.is-info.is-outlined:hover,.button.is-info.is-outlined:focus{background:var(--sein-blue);border-color:var(--sein-blue);color:#fff}
+
+
+#bible-tab {color:var(--sein-navy);line-height:1.65}
+.bible-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px;margin:16px 0 24px}
+.bible-grid :is(select,button) {font:inherit;color:inherit;border:1px solid #aec4d5;background:white;border-radius:12px;padding:12px;min-width:0}
+.bible-grid button {font-weight:700}
+.bible-grid small {display:block;font-weight:400}
+.bible-grid button:enabled {cursor:pointer}
+.bible-grid button:enabled:hover {background:#fff4cc;border-color:#aa7922}
+.bible-grid button.done {background:#e2f6ed;color:#12604e;border-color:#72b899}
+#bProgress {margin:8px 0;height:10px}
+#bStatus {margin-bottom:16px}
