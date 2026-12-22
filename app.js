@@ -285,17 +285,18 @@ function renderQuiz(quiz) {
 async function openQuiz(bookId, data) {
   if (quizLoading) return;
   quizLoading = true; $('submitBtn').classList.add('is-loading');
-  $('saveStatus').textContent = '퀴즈를 불러오고 있어요.';
+  const status = $(bookId.startsWith('bible:') ? 'bStatus' : 'saveStatus');
+  status.textContent = '퀴즈를 불러오고 있어요.';
   try {
     const params = new URLSearchParams({action: 'getQuiz', bookId, pages: data.pages || '', grade: data.grade || '', reviewNote: data.reviewNote || ''});
     const quiz = await readJSON(`${API_URL}?${params}`);
     if (!quiz?.success || !quiz.book || !Array.isArray(quiz.questions) || !quiz.questions.length) throw new Error('QUIZ_UNAVAILABLE');
     activeQuiz = {bookId: quiz.book.id, data, count: quiz.questions.length, quiz};
     showQuizChoice(quiz);
-    $('saveStatus').textContent = '퀴즈를 풀면 기록이 저장돼요.';
+    status.textContent = '퀴즈를 풀면 기록이 저장돼요.';
     $('quizModal').classList.add('is-active'); $('quizTitle').focus();
   } catch {
-    $('saveStatus').textContent = '퀴즈를 불러오지 못했어요. 입력 내용은 그대로 있으니 잠시 뒤 다시 저장을 눌러 주세요.';
+    status.textContent = '퀴즈를 불러오지 못했어요. 입력 내용은 그대로 있으니 잠시 뒤 다시 저장을 눌러 주세요.';
   } finally {
     quizLoading = false; $('submitBtn').classList.remove('is-loading');
   }
@@ -361,12 +362,14 @@ $('quizPrintBtn').onclick = async () => {
   window.print();
   $('quizStatus').textContent = `문제지를 출력했어요. 접수번호 ${res.code} · 다 풀면 선생님께 내 주세요. 선생님이 채점하면 걸음이 기록돼요.`;
   $('quizPrintBtn').textContent = '🖨️ 다시 출력하기'; $('quizSolveBtn').disabled = true;
-  clearAfterSave();
+  if (!quiz.bookId.startsWith('bible:')) clearAfterSave();
   $('saveStatus').textContent = `문제지(${res.code})를 출력했어요. 선생님이 채점하면 걸음이 기록돼요.`;
 };
 function closeQuiz() {
   if (quizSubmitting) return;
-  $('quizModal').classList.remove('is-active'); activeQuiz = null; $('quizChoice').hidden = true; $('quizIntro').hidden = false; $('quizForm').hidden = false; $('quizSubmit').hidden = false; $('quizPrintBtn').textContent = '🖨️ 문제지 출력하기'; $('submitBtn').focus();
+  const bible = activeQuiz?.bookId.startsWith('bible:');
+  if (bible) $('bStatus').textContent = '';
+  $('quizModal').classList.remove('is-active'); activeQuiz = null; $('quizChoice').hidden = true; $('quizIntro').hidden = false; $('quizForm').hidden = false; $('quizSubmit').hidden = false; $('quizPrintBtn').textContent = '🖨️ 문제지 출력하기'; $(bible ? 'bName' : 'submitBtn').focus();
 }
 $('quizForm').onsubmit = async function(e) {
   e.preventDefault(); if (!activeQuiz || quizSubmitting) return;
@@ -390,7 +393,7 @@ $('quizForm').onsubmit = async function(e) {
   finally { quizSubmitting = false; $('quizSubmit').classList.remove('is-loading'); }
 
   if (res?.success && res.passed === true && Number.isFinite(Number(res.steps))) {
-    closeQuiz(); clearAfterSave();
+    closeQuiz(); if (!quiz.bookId.startsWith('bible:')) clearAfterSave();
     const detail = res.deduction ? `퀴즈 ${res.score}점 통과 (${res.correct}/${res.total}) · 퀴즈 감점 −${res.deduction}걸음` : `퀴즈 ${res.score}점 만점 통과! 감점 없이 모두 받았어요.`;
     showSuccess(Number(res.steps), detail, quiz.data);
     $('saveStatus').textContent = '퀴즈를 통과해서 기록을 저장했습니다.';
@@ -474,7 +477,7 @@ window.onload = async () => {
 };
 
 
-let bibleCatalog = [], bibleSaving = false;
+let bibleCatalog = [];
 const isBibleLog = r => String(r[4]).startsWith('[성경] ') && /^\d+[장편]$/.test(r[6]);
 for (const id of ['bGrade','bClass','bName']) {
   $(id).onchange = () => {
@@ -514,36 +517,17 @@ function renderBible() {
     for (const book of books) {
       const done = read.has(book.name);
       const button = document.createElement('button');
-      button.disabled = done || !current || !studentName || bibleSaving;
+      button.disabled = done || !current || !studentName;
       button.classList.toggle('done',done);
       button.textContent = (done?'✓ ':'')+book.name;
       const info = document.createElement('small');
       info.textContent = book.chapters+(book.name==='시편'?'편':'장')+' · '+book.steps+'걸음'+(done?' 완료':'');
       button.append(info);
-      button.onclick = () => saveBible({grade,className,studentName,name:book.name,year:selectedYear,date:today()});
+      button.onclick = () => {
+        if (!saving && !quizLoading) openQuiz('bible:'+book.name,{grade,className,studentName,year:selectedYear,date:today()});
+      };
       grid.append(button);
     }
     $('bBooks').append(heading,grid);
-  }
-}
-
-async function saveBible(data) {
-  if (saving || !confirm(data.studentName+' 탐험가님, '+data.name+'을 다 읽었나요? 오늘 날짜로 완독을 기록합니다.')) return;
-  saving = bibleSaving = true;
-  renderBible();
-  $('bStatus').textContent = '저장하고 있어요.';
-  let message;
-  try {
-    const response = await fetch(API_URL,{method:'POST',body:JSON.stringify({...data,action:'completeBible'}),signal:AbortSignal.timeout(30000)});
-    const result = await response.json();
-    if (result.success) showSuccess(result.steps,data.name+' 완독',data);
-    else message = result.error==='ALREADY_CERTIFIED' ? '이미 완독한 책이에요.' : '학년도와 학생 정보를 확인하세요.';
-    await loadGlobalData();
-  } catch {
-    message = '최신 기록을 확인하지 못했습니다. 다시 기록하기 전에 새로고침해 주세요.';
-  } finally {
-    saving = bibleSaving = false;
-    renderBible();
-    if (message) $('bStatus').textContent = message;
   }
 }

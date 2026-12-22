@@ -165,24 +165,34 @@ test('a student who cannot take the quiz is told why instead of printing',async 
   assert.equal(a.$('quizPrintBtn').disabled,true);
 });
 
-test('Bible completion updates progress and ranking without another claim', async t=>{
+test('Bible opens the same ten-question screen and print dialog',async t=>{
   const logs=[];
   const bibleBooks=[{name:'시편',chapters:150,steps:160}];
-  const {w,$,posts}=await app(t,{logs,bibleBooks,post:data=>{
-    assert.equal(data.action,'completeBible');
+  const quiz={...QUIZ,book:{id:'bible:시편',title:'[성경] 시편'},maxSteps:160,
+    questions:Array.from({length:10},()=>QUIZ.questions[0])};
+  const {w,$,posts,solve,choose,submitQuiz}=await app(t,{logs,bibleBooks,quiz,post:data=>{
+    assert.equal(data.action,'submitQuiz');
+    assert.equal(data.bookId,'bible:시편');
+    assert.equal(data.answers.length,10);
     logs.push([data.date,data.grade+'학년',data.className,data.studentName,'[성경] 시편',0,'150편',160]);
-    return {success:true,steps:160};
+    return {success:true,passed:true,score:100,steps:160};
   }});
-  w.confirm=()=>true;
   $('tab-bible').click();
   for(const id of ['bGrade','bClass','bName']){
     $(id).selectedIndex=1;
     $(id).onchange();
   }
   const button=()=>$('bBooks').querySelector('button');
-  assert.equal(button().disabled,false);
-  await button().onclick();
-  assert.equal(posts.length,1);
+  button().click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(posts.length,0);
+  assert.equal($('quizChoice').hidden,false);
+  assert.equal($('quizPrintBtn').disabled,false);
+  assert.match($('quizChoiceRule').textContent,/10문제/);
+  solve();
+  assert.equal($('quizQuestions').children.length,10);
+  choose(Array(10).fill(1));
+  await submitQuiz();
   assert.equal($('bProgress').value,1);
   assert.equal(button().disabled,true);
   assert.match($('bRank').textContent,/160걸음/);
