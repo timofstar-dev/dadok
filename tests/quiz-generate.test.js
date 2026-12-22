@@ -67,24 +67,32 @@ test('endpoint returns a cleaned draft and maps Gemini errors', async () => {
   const ok = await (await createQuizGenerateEndpoint({fetchImpl: f.impl})(ctx({password: 'pw', title: '샬롯의 거미줄', author: 'E. B. 화이트', level: '4'}))).json();
   assert.equal(ok.success, true); assert.equal(ok.familiarity, 'medium'); assert.equal(ok.questions.length, 10);
   assert.equal(JSON.stringify(ok).includes('test-key'), false);
-  for (const [status, text, code] of [[429, '', 'AI_RATE_LIMIT'], [400, 'API key not valid', 'AI_BAD_KEY'], [503, '', 'AI_BUSY']]) {
+  const main = 'gemini-flash-latest', lite = 'gemini-flash-lite-latest';
+  for (const [status, text, code, expected] of [
+    [429, '', 'AI_RATE_LIMIT', [main, lite]],
+    [400, 'API key not valid', 'AI_BAD_KEY', [main]],
+    [503, '', 'AI_BUSY', [main, main, main, lite]],
+  ]) {
     const e = fakeFetch({gemini: {ok: false, status, text: async () => text}});
     assert.equal((await (await createQuizGenerateEndpoint({fetchImpl: e.impl, delays: [0, 0]})(ctx({password: 'pw', title: '책'}))).json()).error, code);
-    const aiCalls = e.calls.filter(c => !c.url.startsWith('https://script.google.com/')).length;
-    assert.equal(aiCalls, code === 'AI_BUSY' ? 4 : 1, 'only a busy server is retried (2 more times, then the light model)');
+    const models = e.calls.filter(c => !c.url.startsWith('https://script.google.com/'))
+      .map(c => /models\/([^:]+):/.exec(c.url)[1]);
+    assert.deepEqual(models, expected, code);
   }
 });
 
-test('a busy Gemini is retried and can fall back to the light model', async () => {
-  const {createQuizGenerateEndpoint} = await lib();
-  const models = [];
-  const f = fakeFetch({gemini: url => {
-    const model = /models\/([^:]+):/.exec(url)[1]; models.push(model);
-    if (model === 'gemini-flash-latest') return {ok: false, status: 503, text: async () => 'overloaded'};
-    return geminiReply({familiarity: 'high', identified: 'x', questions: Array.from({length: 10}, (_, i) => q(i + 1))});
-  }});
-  const res = await (await createQuizGenerateEndpoint({fetchImpl: f.impl, delays: [0, 0]})(ctx({password: 'pw', title: '책'}))).json();
-  assert.equal(res.success, true);
-  assert.equal(res.model, 'gemini-flash-lite-latest');
-  assert.deepEqual(models, ['gemini-flash-latest', 'gemini-flash-latest', 'gemini-flash-latest', 'gemini-flash-lite-latest']);
-});
+for (const [status, attempts] of [[429, 1], [503, 3]]) {
+  test(`Gemini ${status} succeeds on the light model after ${attempts} primary attempts`, async () => {
+    const {createQuizGenerateEndpoint} = await lib();
+    const models = [];
+    const f = fakeFetch({gemini: url => {
+      const model = /models\/([^:]+):/.exec(url)[1]; models.push(model);
+      if (model === 'gemini-flash-latest') return {ok: false, status, text: async () => ''};
+      return geminiReply({familiarity: 'high', identified: 'x', questions: Array.from({length: 10}, (_, i) => q(i + 1))});
+    }});
+    const res = await (await createQuizGenerateEndpoint({fetchImpl: f.impl, delays: [0, 0]})(ctx({password: 'pw', title: '책'}))).json();
+    assert.equal(res.success, true);
+    assert.equal(res.model, 'gemini-flash-lite-latest');
+    assert.deepEqual(models, [...Array(attempts).fill('gemini-flash-latest'), 'gemini-flash-lite-latest']);
+  });
+}
