@@ -173,6 +173,21 @@ const JourneyUI = (() => {
     finish.textContent = j.laps ? `★ 세계 일주 ${j.laps}회 완주 · ${student.finishes.map(d => {
       const p = new Date(d); return Number.isNaN(p.getTime()) ? '' : `${p.getMonth() + 1}월 ${p.getDate()}일`;
     }).filter(Boolean).join(', ')}` : '';
+    if (j.laps && window.Celebration) {
+      student.finishes.forEach((date, index) => {
+        const lap = index + 1;
+        const replay = document.createElement('button');
+        replay.type = 'button';
+        replay.className = 'button is-small is-info is-light';
+        replay.textContent = (j.laps > 1 ? lap + '회차 ' : '') + '축하 화면 다시 보기';
+        replay.addEventListener('click', () => Celebration.finish({
+          name: student.n, date, lap,
+          before: (lap - 1) * JourneyModel.FINISH_STEPS,
+          after: lap * JourneyModel.FINISH_STEPS
+        }));
+        finish.append(' ', replay);
+      });
+    }
     $('journeyHighlight').setAttribute('d', route([...j.visited, {x:j.x,y:j.y}]));
     drawPosition(student);
     const stamps = $('journeyPassport'); stamps.replaceChildren();
