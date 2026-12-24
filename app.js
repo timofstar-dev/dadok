@@ -212,7 +212,7 @@ function showStudentProfile(student) {
 function backToClassTable() { $('dashProfile').style.display='none';$('classTableContainer').style.display='block'; }
 async function copySingleStudentList(logs) {
   if(!logs.length){alert('아직 독서 기록이 없어요.');return;}
-  try{await navigator.clipboard.writeText(logs.map(r=>`${dateLabel(r[0])}_${r[4]}`).join('\n'));alert('복사되었습니다!');}catch{alert('복사 권한을 확인해 주세요.');}
+  try{await navigator.clipboard.writeText(logs.map(r=>String(r[4] || '').trim().replace(/\s+\(([^()]*)\)$/, '($1)')).filter(Boolean).join(', '));alert('복사되었습니다!');}catch{alert('복사 권한을 확인해 주세요.');}
 }
 function copyIndividualBookList(){return copySingleStudentList(currentProfileLogs);}
 
